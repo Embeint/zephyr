@@ -1,0 +1,55 @@
+/*
+ * Copyright (c) 2024 Embeint Inc
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "../../common/nrf5340dk_nrf5340_cpuapp_ns_tfm.dtsi"
+
+/* No bootloader or secondary slots, images start at the beginning of flash */
+/delete-node/ &boot_partition;
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+
+/ {
+	tfm_config {
+		onboard_flash {
+			/delete-property/ img-bl2;
+			/delete-property/ img-secondary-secure;
+			/delete-property/ img-secondary-nonsecure;
+		};
+	};
+
+	nordic-tz-secure {
+		code-partitions = <&slot0_s_partition>;
+	};
+
+	nordic-tz-nonsecure {
+		code-partitions = <&slot0_ns_partition>;
+	};
+};
+
+&flash0 {
+	partitions {
+		slot0_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x00000000 0xf0000>;
+			ranges = <0x0 0x0 0xf0000>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			slot0_s_partition: partition@0 {
+				compatible = "zephyr,mapped-partition";
+				label = "image-0-secure";
+				reg = <0x00000000 0x30000>;
+			};
+
+			slot0_ns_partition: partition@30000 {
+				compatible = "zephyr,mapped-partition";
+				label = "image-0-nonsecure";
+				reg = <0x00030000 0xc0000>;
+			};
+		};
+	};
+};

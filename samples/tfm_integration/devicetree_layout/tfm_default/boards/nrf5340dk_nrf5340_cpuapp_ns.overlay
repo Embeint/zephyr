@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) 2026 Embeint Inc
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "../../common/nrf5340dk_nrf5340_cpuapp_ns_tfm.dtsi"
