@@ -1389,14 +1389,11 @@ static void discovery_complete(struct bt_conn *conn, int err)
 }
 
 #ifdef CONFIG_BT_MCC_OTS
-static uint8_t discover_otc_char_func(struct bt_conn *conn,
-				      const struct bt_gatt_attr *attr,
-				      struct bt_gatt_discover_params *params)
+static uint8_t discover_otc_char_func(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				      struct bt_gatt_discover_params *params, int err)
 {
-	struct mcs_instance_t *mcs_inst = CONTAINER_OF(params,
-						       struct mcs_instance_t,
-						       discover_params);
-	int err = 0;
+	struct mcs_instance_t *mcs_inst =
+		CONTAINER_OF(params, struct mcs_instance_t, discover_params);
 	struct bt_gatt_chrc *chrc;
 	struct bt_gatt_subscribe_params *sub_params = NULL;
 
@@ -1480,12 +1477,10 @@ static uint8_t discover_otc_char_func(struct bt_conn *conn,
  * Lastly, it will start discovery of OTS characteristics.
  */
 
-static uint8_t discover_include_func(struct bt_conn *conn,
-				     const struct bt_gatt_attr *attr,
-				     struct bt_gatt_discover_params *params)
+static uint8_t discover_include_func(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				     struct bt_gatt_discover_params *params, int err)
 {
 	struct bt_gatt_include *include;
-	int err = 0;
 
 	if (attr) {
 		struct mcs_instance_t *mcs_inst = CONTAINER_OF(params,
@@ -1765,9 +1760,8 @@ static bool subscribe_next_mcs_char(struct mcs_instance_t *mcs_inst,
  * The function will store handles to GMCS characteristics.
  * After this, the function will start subscription to characteristics
  */
-static uint8_t discover_mcs_char_func(struct bt_conn *conn,
-				      const struct bt_gatt_attr *attr,
-				      struct bt_gatt_discover_params *params)
+static uint8_t discover_mcs_char_func(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				      struct bt_gatt_discover_params *params, int err)
 {
 	struct mcs_instance_t *mcs_inst = CONTAINER_OF(params,
 						       struct mcs_instance_t,
@@ -2005,17 +1999,14 @@ static uint8_t discover_mcs_char_func(struct bt_conn *conn,
  * The function will store the start and end handle for the service. It will
  * then start discovery of the characteristics of the GMCS service.
  */
-static uint8_t discover_primary_func(struct bt_conn *conn,
-				     const struct bt_gatt_attr *attr,
-				     struct bt_gatt_discover_params *params)
+static uint8_t discover_primary_func(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+				     struct bt_gatt_discover_params *params, int err)
 {
 	struct bt_gatt_service_val *prim_service;
 
 	if (attr) {
-		struct mcs_instance_t *mcs_inst = CONTAINER_OF(params,
-							       struct mcs_instance_t,
-							       discover_params);
-		int err;
+		struct mcs_instance_t *mcs_inst =
+			CONTAINER_OF(params, struct mcs_instance_t, discover_params);
 		/* Found an attribute */
 		LOG_DBG("[ATTRIBUTE] handle 0x%04X", attr->handle);
 
