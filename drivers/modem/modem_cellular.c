@@ -2809,7 +2809,7 @@ static void net_mgmt_event_handler(struct net_mgmt_event_callback *cb, uint64_t 
 				   struct net_if *iface)
 {
 	struct modem_cellular_data *data =
-		CONTAINER_OF(cb, struct modem_cellular_data, net_mgmt_event_callback);
+		CONTAINER_OF(cb, struct modem_cellular_data, mgmt_event_callback);
 
 	switch (mgmt_event) {
 	case NET_EVENT_PPP_PHASE_DEAD:
@@ -2880,7 +2880,7 @@ void modem_cellular_ztest_halt(const struct device *dev)
 	k_work_cancel_delayable_sync(&data->timeout_work, &sync);
 	k_work_cancel_sync(&data->event_dispatch_work, &sync);
 
-	net_mgmt_del_event_callback(&data->net_mgmt_event_callback);
+	net_mgmt_del_event_callback(&data->mgmt_event_callback);
 #if defined(CONFIG_MODEM_CELLULAR_ON_DEMAND_CONNECT)
 	net_mgmt_del_event_callback(&data->if_event_callback);
 #endif
@@ -3147,9 +3147,9 @@ int modem_cellular_init(const struct device *dev)
 	}
 
 	{
-		net_mgmt_init_event_callback(&data->net_mgmt_event_callback, net_mgmt_event_handler,
+		net_mgmt_init_event_callback(&data->mgmt_event_callback, net_mgmt_event_handler,
 					     NET_EVENT_PPP_PHASE_DEAD);
-		net_mgmt_add_event_callback(&data->net_mgmt_event_callback);
+		net_mgmt_add_event_callback(&data->mgmt_event_callback);
 	}
 
 #if defined(CONFIG_MODEM_CELLULAR_ON_DEMAND_CONNECT)
