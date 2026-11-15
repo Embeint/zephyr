@@ -1,0 +1,12 @@
+/*
+ * Copyright (c) 2026 Embeint Inc
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* PPP data call of the modem */
+&modem {
+	ppp {
+		compatible = "zephyr,cellular-modem-ppp";
+	};
+};
