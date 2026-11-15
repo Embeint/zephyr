@@ -1,0 +1,222 @@
+/*
+ * Copyright (c) 2026 Embeint Inc
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * MODEM_CELLULAR_SPLIT queries the signal strength with AT+CSQ or AT+CESQ, run as a request
+ * once the modem is ready, and counts the faults it sees in its statistics.
+ */
+
+#include "test_helpers.h"
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/cellular.h>
+#include <zephyr/drivers/modem/modem_cellular.h>
+#include <modem_cellular_test.h>
+#include <zephyr/ztest.h>
+
+BUILD_ASSERT(IS_ENABLED(CONFIG_MODEM_CELLULAR_SPLIT));
+BUILD_ASSERT(IS_ENABLED(CONFIG_MODEM_CELLULAR_STATS));
+
+/* Without a periodic script, so that only the commands under test are sent */
+static const struct device *const modem = DEVICE_DT_GET(DT_NODELABEL(modem_no_periodic));
+static const struct device *const modem_no_rssi = DEVICE_DT_GET(DT_NODELABEL(modem_no_rssi));
+
+static K_THREAD_STACK_DEFINE(signal_stack, 1024);
+static struct k_thread signal_thread;
+static int signal_ret;
+static int16_t signal_value;
+
+static void signal_entry(void *arg1, void *arg2, void *arg3)
+{
+	ARG_UNUSED(arg3);
+
+	signal_ret = cellular_get_signal(arg1, (enum cellular_signal_type)POINTER_TO_INT(arg2),
+					 &signal_value);
+}
+
+/* Query @p type of @p dev from a separate thread, as the query blocks until the modem answers */
+static void start_get_signal_dev(const struct device *dev, enum cellular_signal_type type)
+{
+	signal_ret = -EINPROGRESS;
+	k_thread_create(&signal_thread, signal_stack, K_THREAD_STACK_SIZEOF(signal_stack),
+			signal_entry, (void *)dev, INT_TO_POINTER(type), NULL,
+			CONFIG_ZTEST_THREAD_PRIORITY - 1, 0, K_NO_WAIT);
+}
+
+/* Query @p type of the default modem from a separate thread */
+static void start_get_signal(enum cellular_signal_type type)
+{
+	start_get_signal_dev(modem, type);
+}
+
+/* Wait for the query started by start_get_signal() and return its result */
+static int finish_get_signal(void)
+{
+	zassert_ok(k_thread_join(&signal_thread, K_SECONDS(3)), "signal query did not complete");
+	return signal_ret;
+}
+
+/* Query @p type of @p dev, answering the command @p cmd with @p response, then OK unless NULL */
+static int get_signal_dev(const struct device *dev, enum cellular_signal_type type,
+			  const char *cmd, const char *response)
+{
+	start_get_signal_dev(dev, type);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, cmd);
+	if (response != NULL) {
+		test_backend_respond(TEST_BACKEND_PIPE_DLCI1, response);
+		ok(TEST_BACKEND_PIPE_DLCI1);
+	}
+	return finish_get_signal();
+}
+
+/* Query @p type of the default modem, answering the command @p cmd with @p response */
+static int get_signal(enum cellular_signal_type type, const char *cmd, const char *response)
+{
+	return get_signal_dev(modem, type, cmd, response);
+}
+
+static void boot_to_ready(void)
+{
+	modem_restart(modem);
+	advance_to(modem, BOOT_AT_READY);
+}
+
+static struct cellular_stats stats(void)
+{
+	const struct cellular_stats *stats = cellular_get_stats(modem);
+
+	zassert_not_null(stats);
+	return *stats;
+}
+
+ZTEST(modem_cellular_core_signal, test_rssi)
+{
+	boot_to_ready();
+	zassert_ok(get_signal(CELLULAR_SIGNAL_RSSI, "AT+CSQ", "+CSQ: 20,99\r"));
+	zassert_equal(-73, signal_value, "RSSI %d dBm", signal_value);
+}
+
+ZTEST(modem_cellular_core_signal, test_rssi_unknown)
+{
+	boot_to_ready();
+	zassert_equal(-EINVAL, get_signal(CELLULAR_SIGNAL_RSSI, "AT+CSQ", "+CSQ: 99,99\r"));
+}
+
+ZTEST(modem_cellular_core_signal, test_rsrp_rsrq)
+{
+	boot_to_ready();
+	zassert_ok(get_signal(CELLULAR_SIGNAL_RSRP, "AT+CESQ", "+CESQ: 99,99,255,255,20,50\r"));
+	zassert_equal(-90, signal_value, "RSRP %d dBm", signal_value);
+	zassert_ok(get_signal(CELLULAR_SIGNAL_RSRQ, "AT+CESQ", "+CESQ: 99,99,255,255,20,50\r"));
+	zassert_equal(-10, signal_value, "RSRQ %d dB", signal_value);
+}
+
+ZTEST(modem_cellular_core_signal, test_rsrp_rsrq_unknown)
+{
+	boot_to_ready();
+	zassert_equal(-EINVAL, get_signal(CELLULAR_SIGNAL_RSRP, "AT+CESQ",
+					  "+CESQ: 99,99,255,255,255,255\r"));
+	zassert_equal(-EINVAL, get_signal(CELLULAR_SIGNAL_RSRQ, "AT+CESQ",
+					  "+CESQ: 99,99,255,255,255,255\r"));
+}
+
+/* A failed query counts as a failed command, and a +CME ERROR answer as one */
+ZTEST(modem_cellular_core_signal, test_error)
+{
+	struct cellular_stats before;
+
+	boot_to_ready();
+	before = stats();
+
+	start_get_signal(CELLULAR_SIGNAL_RSSI);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, "AT+CSQ");
+	respond_error(TEST_BACKEND_PIPE_DLCI1);
+	zassert_equal(-EIO, finish_get_signal());
+
+	start_get_signal(CELLULAR_SIGNAL_RSSI);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, "AT+CSQ");
+	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CME ERROR: 30\r");
+	zassert_equal(-EIO, finish_get_signal());
+
+	zassert_equal(before.command_failures + 2, stats().command_failures);
+	zassert_equal(before.command_errors_cme + 1, stats().command_errors_cme);
+}
+
+/* The modem is only queried once ready */
+ZTEST(modem_cellular_core_signal, test_not_ready)
+{
+	int16_t value;
+
+	zassert_equal(-ENODATA, cellular_get_signal(modem, CELLULAR_SIGNAL_RSSI, &value));
+	expect_no_line(K_MSEC(100));
+}
+
+ZTEST(modem_cellular_core_signal, test_unsupported)
+{
+	int16_t value;
+
+	boot_to_ready();
+	zassert_equal(-ENOTSUP,
+		      cellular_get_signal(modem, (enum cellular_signal_type)0xff, &value));
+	expect_no_line(K_MSEC(100));
+}
+
+/* A modem without RSSI support is not queried for it, ready or not */
+ZTEST(modem_cellular_core_signal, test_rssi_not_supported)
+{
+	int16_t value;
+
+	zassert_equal(-ENOTSUP, cellular_get_signal(modem_no_rssi, CELLULAR_SIGNAL_RSSI, &value));
+
+	modem_restart(modem_no_rssi);
+	advance_to(modem_no_rssi, BOOT_AT_READY);
+	zassert_equal(-ENOTSUP, cellular_get_signal(modem_no_rssi, CELLULAR_SIGNAL_RSSI, &value));
+	expect_no_line(K_MSEC(100));
+
+	/* RSRP and RSRQ are still queried */
+	zassert_ok(get_signal_dev(modem_no_rssi, CELLULAR_SIGNAL_RSRP, "AT+CESQ",
+				  "+CESQ: 99,99,255,255,20,50\r"));
+	zassert_equal(-90, signal_value, "RSRP %d dBm", signal_value);
+}
+
+/* Losing the AT command channel restarts the modem */
+ZTEST(modem_cellular_core_signal, test_recovery_counted)
+{
+	struct cellular_stats before;
+
+	boot_to_ready();
+	before = stats();
+	test_backend_pipe_disconnect(TEST_BACKEND_PIPE_DLCI1);
+	zassert_true(WAIT_FOR(stats().recoveries == before.recoveries + 1, 1000000, k_msleep(1)));
+	zassert_equal(before.cmux_disconnects, stats().cmux_disconnects);
+}
+
+/* Losing the CMUX connection restarts the modem */
+ZTEST(modem_cellular_core_signal, test_cmux_disconnect_counted)
+{
+	struct modem_cellular_data *data = modem->data;
+	struct modem_cmux *cmux = &data->cmux;
+	struct cellular_stats before;
+
+	boot_to_ready();
+	before = stats();
+	cmux->config.callback(cmux, MODEM_CMUX_EVENT_DISCONNECTED, cmux->config.user_data);
+	zassert_true(WAIT_FOR(stats().recoveries == before.recoveries + 1, 1000000, k_msleep(1)));
+	zassert_equal(before.cmux_disconnects + 1, stats().cmux_disconnects);
+}
+
+static void signal_after(void *fixture)
+{
+	/* A failed test can leave the query blocked on a modem that never answers */
+	if (signal_ret == -EINPROGRESS) {
+		k_thread_abort(&signal_thread);
+		signal_ret = 0;
+	}
+	modem_test_after(fixture);
+}
+
+ZTEST_SUITE(modem_cellular_core_signal, NULL, modem_test_setup, modem_test_before, signal_after,
+	    NULL);

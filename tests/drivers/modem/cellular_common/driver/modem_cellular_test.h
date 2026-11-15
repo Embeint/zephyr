@@ -18,6 +18,28 @@ extern "C" {
 #define MODEM_CELLULAR_TEST_PERIODIC_CMD     "AT+ZEPHYRTEST=PERIODIC"
 #define MODEM_CELLULAR_TEST_SHUTDOWN_CMD     "AT+ZEPHYRTEST=SHUTDOWN"
 #define MODEM_CELLULAR_TEST_DLCI_SETUP_CMD   "AT+ZEPHYRTEST=DLCI_SETUP"
+#define MODEM_CELLULAR_TEST_SIM_READY_CMD    "AT+ZEPHYRTEST=SIM_READY"
+
+/* RF level scripts of MODEM_CELLULAR_SPLIT: off, receive only, which instances with the
+ * no-rf-rx-script property do not have, and full functionality
+ */
+#define MODEM_CELLULAR_TEST_RF_OFF_CMD  "AT+ZEPHYRTEST=RF_OFF"
+#define MODEM_CELLULAR_TEST_RF_RX_CMD   "AT+ZEPHYRTEST=RF_RX"
+#define MODEM_CELLULAR_TEST_RF_FULL_CMD "AT+ZEPHYRTEST=RF_FULL"
+
+/*
+ * Periodic script command of instances with the no-periodic-script property under
+ * MODEM_CELLULAR_SPLIT, which requires a periodic script. The test backend answers it with OK
+ * itself and does not pass it on as a line, so that tests need not handle it.
+ */
+#define MODEM_CELLULAR_TEST_QUIET_PERIODIC_CMD "AT+ZEPHYRTEST=QUIET_PERIODIC"
+
+/* Sent after MODEM_CELLULAR_TEST_PERIODIC_CMD by instances with the conditional-periodic-script
+ * property, while the RF is below FULL, while it is at FULL and while registered respectively.
+ */
+#define MODEM_CELLULAR_TEST_PERIODIC_RF_NOT_FULL_CMD "AT+ZEPHYRTEST=PERIODIC_RF_NOT_FULL"
+#define MODEM_CELLULAR_TEST_PERIODIC_RF_FULL_CMD     "AT+ZEPHYRTEST=PERIODIC_RF_FULL"
+#define MODEM_CELLULAR_TEST_PERIODIC_REGISTERED_CMD  "AT+ZEPHYRTEST=PERIODIC_REGISTERED"
 
 /* Sent after MODEM_CELLULAR_TEST_INIT_CMD, each from its own script, by instances with the
  * multi-init-script property

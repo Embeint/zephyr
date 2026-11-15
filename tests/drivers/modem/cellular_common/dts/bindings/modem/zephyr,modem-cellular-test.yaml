@@ -20,7 +20,9 @@ properties:
 
   no-periodic-script:
     type: boolean
-    description: Omit the optional periodic status script
+    description: |
+      Omit the optional periodic status script. MODEM_CELLULAR_SPLIT requires one, so these
+      instances get a periodic command there that the test backend answers itself.
 
   no-shutdown-script:
     type: boolean
@@ -29,6 +31,10 @@ properties:
   no-dlci-setup-script:
     type: boolean
     description: Omit the optional DLCI setup script
+
+  no-sim-ready-script:
+    type: boolean
+    description: Omit the optional script run once the SIM is ready
 
   multi-init-script:
     type: boolean
@@ -43,6 +49,12 @@ properties:
   rssi-not-supported:
     type: boolean
     description: Set MODEM_CELLULAR_QUIRK_RSSI_NOT_SUPPORTED
+
+  conditional-periodic-script:
+    type: boolean
+    description: |
+      Follow the periodic command with one run only while LTE is off, one
+      run only while it is on, and one run only while registered
 
   startup-time-ms:
     type: int
@@ -83,3 +95,11 @@ properties:
     type: int
     default: 1
     description: Time to wait for the modem to power off
+
+  no-rf-rx-script:
+    type: boolean
+    description: Have no RF level script for receive only
+
+  sim-requires-rf:
+    type: boolean
+    description: Set MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF

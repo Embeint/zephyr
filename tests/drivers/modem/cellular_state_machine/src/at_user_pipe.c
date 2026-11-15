@@ -146,7 +146,7 @@ ZTEST(modem_cellular_at_user_pipe, test_setup_after_late_open)
 {
 	restart();
 	advance_to(modem, BOOT_AWAIT_APN);
-	test_backend_pipe_open_hold(TEST_BACKEND_PIPE_USER3, true);
+	test_backend_pipe_open_hold(TEST_BACKEND_PIPE_USER3);
 
 	start_claim();
 	zassert_equal(-EIO, finish_claim());

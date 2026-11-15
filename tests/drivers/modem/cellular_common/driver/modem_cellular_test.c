@@ -132,6 +132,28 @@ MODEM_CHAT_SCRIPT_DEFINE(periodic_chat_script, periodic_chat_cmds, abort_matches
 			 modem_cellular_chat_callback_handler, 1);
 #endif
 
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT) && DT_ANY_INST_HAS_BOOL_STATUS_OKAY(no_periodic_script)
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(quiet_periodic_chat_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP(MODEM_CELLULAR_TEST_QUIET_PERIODIC_CMD,
+							 ok_match));
+MODEM_CHAT_SCRIPT_DEFINE(quiet_periodic_chat_script, quiet_periodic_chat_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 1);
+#endif
+
+#if DT_ANY_INST_HAS_BOOL_STATUS_OKAY(conditional_periodic_script)
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(
+	conditional_periodic_chat_cmds,
+	MODEM_CHAT_SCRIPT_CMD_RESP(MODEM_CELLULAR_TEST_PERIODIC_CMD, ok_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND(MODEM_CELLULAR_TEST_PERIODIC_RF_NOT_FULL_CMD, ok_match,
+					modem_cellular_run_check_rf_not_full),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND(MODEM_CELLULAR_TEST_PERIODIC_RF_FULL_CMD, ok_match,
+					modem_cellular_run_check_rf_full),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND(MODEM_CELLULAR_TEST_PERIODIC_REGISTERED_CMD, ok_match,
+					modem_cellular_run_check_registered));
+MODEM_CHAT_SCRIPT_DEFINE(conditional_periodic_chat_script, conditional_periodic_chat_cmds,
+			 abort_matches, modem_cellular_chat_callback_handler, 1);
+#endif
+
 #if !DT_ALL_INST_HAS_BOOL_STATUS_OKAY(no_shutdown_script)
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(shutdown_chat_cmds,
 			      MODEM_CHAT_SCRIPT_CMD_RESP(MODEM_CELLULAR_TEST_SHUTDOWN_CMD,
@@ -148,6 +170,28 @@ MODEM_CHAT_SCRIPT_DEFINE(dlci_setup_chat_script, dlci_setup_chat_cmds, abort_mat
 			 modem_cellular_chat_callback_handler, 1);
 #endif
 
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+#define TEST_RF_LEVEL_SCRIPT(_name, _cmd)                                                          \
+	MODEM_CHAT_SCRIPT_CMDS_DEFINE(_name##_chat_cmds,                                           \
+				      MODEM_CHAT_SCRIPT_CMD_RESP(_cmd, ok_match));                 \
+	MODEM_CHAT_SCRIPT_DEFINE(_name##_chat_script, _name##_chat_cmds, abort_matches,            \
+				 modem_cellular_chat_callback_handler, 1)
+
+TEST_RF_LEVEL_SCRIPT(rf_off, MODEM_CELLULAR_TEST_RF_OFF_CMD);
+TEST_RF_LEVEL_SCRIPT(rf_full, MODEM_CELLULAR_TEST_RF_FULL_CMD);
+#if !DT_ALL_INST_HAS_BOOL_STATUS_OKAY(no_rf_rx_script)
+TEST_RF_LEVEL_SCRIPT(rf_rx, MODEM_CELLULAR_TEST_RF_RX_CMD);
+#endif
+
+#if !DT_ALL_INST_HAS_BOOL_STATUS_OKAY(no_sim_ready_script)
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(sim_ready_chat_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP(MODEM_CELLULAR_TEST_SIM_READY_CMD,
+							 ok_match));
+MODEM_CHAT_SCRIPT_DEFINE(sim_ready_chat_script, sim_ready_chat_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 1);
+#endif
+#endif /* CONFIG_MODEM_CELLULAR_SPLIT */
+
 #ifdef CONFIG_EMUL
 static int modem_cellular_test_emul_init(const struct emul *target, const struct device *parent)
 {
@@ -162,6 +206,27 @@ static const struct uart_emul_device_api test_emul_api;
 
 #define TEST_SCRIPT(inst, property, script)                                                        \
 	COND_CODE_1(DT_INST_PROP(inst, property), (NULL), (&script))
+
+/* MODEM_CELLULAR_SPLIT requires a periodic script, which the backend answers for these instances */
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+#define NO_PERIODIC_SCRIPT (&quiet_periodic_chat_script)
+#else
+#define NO_PERIODIC_SCRIPT NULL
+#endif
+
+#define PERIODIC_SCRIPT(inst)                                                                      \
+	COND_CODE_1(DT_INST_PROP(inst, conditional_periodic_script),                               \
+		    (&conditional_periodic_chat_script),                                           \
+		    (COND_CODE_1(DT_INST_PROP(inst, no_periodic_script), (NO_PERIODIC_SCRIPT),     \
+				 (&periodic_chat_script))))
+
+#define TEST_RF_LEVELS(inst)                                                                       \
+	.rf_level = {                                                                              \
+		[CELLULAR_RF_LEVEL_OFF] = &rf_off_chat_script,                                     \
+		[CELLULAR_RF_LEVEL_RX_ONLY] =                                                      \
+			TEST_SCRIPT(inst, no_rf_rx_script, rf_rx_chat_script),                     \
+		[CELLULAR_RF_LEVEL_FULL] = &rf_full_chat_script,                                   \
+	},
 
 #define INIT_SCRIPT(inst)                                                                          \
 	COND_CODE_1(DT_INST_PROP(inst, multi_init_script), (NULL),                                 \
@@ -191,12 +256,15 @@ static const struct uart_emul_device_api test_emul_api;
 				.network =                                                         \
 					TEST_SCRIPT(inst, no_network_script, network_chat_script), \
 				.dial = &dial_chat_script,                                         \
-				.periodic = TEST_SCRIPT(inst, no_periodic_script,                  \
-							periodic_chat_script),                     \
+				.periodic = PERIODIC_SCRIPT(inst),                                 \
 				.shutdown = TEST_SCRIPT(inst, no_shutdown_script,                  \
 							shutdown_chat_script),                     \
 				.dlci_setup = TEST_SCRIPT(inst, no_dlci_setup_script,              \
 							  dlci_setup_chat_script),                 \
+				IF_ENABLED(CONFIG_MODEM_CELLULAR_SPLIT,                            \
+					   (TEST_RF_LEVELS(inst)                                   \
+					    .sim_ready = TEST_SCRIPT(inst, no_sim_ready_script,    \
+								     sim_ready_chat_script),)) \
 			},                                                                         \
 		.unsol_matches = {.matches = test_unsol, .size = ARRAY_SIZE(test_unsol)},          \
 		.chat_delimiter = "\r",                                                            \
@@ -211,7 +279,9 @@ static const struct uart_emul_device_api test_emul_api;
 		.startup_time_ms = DT_INST_PROP(inst, startup_time_ms),                            \
 		.shutdown_time_ms = DT_INST_PROP(inst, shutdown_time_ms),                          \
 		.quirks = COND_CODE_1(DT_INST_PROP(inst, rssi_not_supported),                      \
-				      (MODEM_CELLULAR_QUIRK_RSSI_NOT_SUPPORTED), (0)),             \
+				      (MODEM_CELLULAR_QUIRK_RSSI_NOT_SUPPORTED), (0)) |            \
+			  COND_CODE_1(DT_INST_PROP(inst, sim_requires_rf),                         \
+				      (MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF), (0)),                \
 	};                                                                                         \
                                                                                                    \
 	MODEM_CELLULAR_COMMON_BAUDRATE_CHAT_SCRIPT(inst);                                          \
@@ -231,7 +301,7 @@ static const struct uart_emul_device_api test_emul_api;
 	};
 
 #define MODEM_CELLULAR_DEVICE_TEST_DEFINE(inst)                                                    \
-	MODEM_DT_INST_PPP_DEFINE(inst, MODEM_CELLULAR_INST_NAME(ppp, inst), NULL, 1500, 1500);     \
+	MODEM_CELLULAR_PPP_DEFINE(inst, NULL, 1500, 1500);                                         \
                                                                                                    \
 	static struct modem_cellular_data MODEM_CELLULAR_INST_NAME(data, inst);                    \
                                                                                                    \
