@@ -411,7 +411,7 @@ manifest:
         - tee
     - name: trusted-firmware-m
       remote: embeint
-      revision: 45ff2fcc2036312a18aed322cc422788a560c175
+      revision: 552fe07cf333e5269d5a98f1999f4f287299c9e8
       path: modules/tee/tf-m/trusted-firmware-m
       groups:
         - tee
