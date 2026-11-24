@@ -844,7 +844,7 @@ static uint32_t fault_handle(struct arch_esf *esf, int fault, bool *recoverable,
 	return reason;
 }
 
-#if defined(CONFIG_ARM_SECURE_FIRMWARE)
+#if defined(CONFIG_ARMV8_M_SE)
 static inline bool secure_stack_has_additional_context(const struct arch_esf *secure_esf)
 {
 	const uint32_t *top_of_sec_stack = (const uint32_t *)secure_esf;
@@ -856,7 +856,9 @@ static inline bool secure_stack_has_additional_context(const struct arch_esf *se
 	return *top_of_sec_stack == INTEGRITY_SIGNATURE;
 #endif /* CONFIG_ARMV7_M_ARMV8_M_FP */
 }
+#endif /* CONFIG_ARMV8_M_SE */
 
+#if defined(CONFIG_ARM_SECURE_FIRMWARE)
 #if (CONFIG_FAULT_DUMP == 2)
 /**
  * @brief Dump the Secure Stack information for an exception that
@@ -907,7 +909,7 @@ struct fault_esf_context {
 	const uint32_t *additional_context;
 };
 
-#if defined(CONFIG_ARM_SECURE_FIRMWARE)
+#if defined(CONFIG_ARMV8_M_SE)
 static inline const uint32_t *secure_stack_additional_context(const struct arch_esf *esf)
 {
 	const uint32_t *top_of_sec_stack = (const uint32_t *)esf;
@@ -933,7 +935,7 @@ static inline struct arch_esf *skip_secure_stack_context(struct arch_esf *esf,
 
 	return (struct arch_esf *)(additional_context + ADDITIONAL_STATE_CONTEXT_WORDS);
 }
-#endif /* CONFIG_ARM_SECURE_FIRMWARE */
+#endif /* CONFIG_ARMV8_M_SE */
 
 /*
  * This internal function does the following:
@@ -954,6 +956,7 @@ static inline struct arch_esf *get_esf(uint32_t msp, uint32_t psp, uint32_t exc_
 
 	*nested_exc = false;
 	context->non_secure_esf = false;
+	context->additional_context = NULL;
 
 	if ((exc_return & EXC_RETURN_INDICATOR_PREFIX) != EXC_RETURN_INDICATOR_PREFIX) {
 		/* Invalid EXC_RETURN value. This is a fatal error. */
@@ -961,8 +964,6 @@ static inline struct arch_esf *get_esf(uint32_t msp, uint32_t psp, uint32_t exc_
 	}
 
 #if defined(CONFIG_ARM_SECURE_FIRMWARE)
-	context->additional_context = NULL;
-
 	if ((exc_return & EXC_RETURN_EXCEPTION_SECURE_Secure) == 0U) {
 		/* Secure Firmware shall only handle Secure Exceptions.
 		 * This is a fatal error.
@@ -1055,7 +1056,7 @@ static inline struct arch_esf *get_esf(uint32_t msp, uint32_t psp, uint32_t exc_
 			*nested_exc = true;
 		}
 
-#if defined(CONFIG_ARM_SECURE_FIRMWARE)
+#if defined(CONFIG_ARMV8_M_SE)
 		if ((exc_return & EXC_RETURN_CALLEE_STACK_Msk) == EXC_RETURN_CALLEE_STACK_SKIPPED) {
 			/* Only look for the integrity signature when EXC_RETURN
 			 * reports skipped callee stacking; otherwise, a normal
@@ -1066,7 +1067,7 @@ static inline struct arch_esf *get_esf(uint32_t msp, uint32_t psp, uint32_t exc_
 			 */
 			ptr_esf = skip_secure_stack_context(ptr_esf, context);
 		}
-#endif
+#endif /* CONFIG_ARMV8_M_SE */
 	}
 
 	return ptr_esf;
@@ -1174,7 +1175,7 @@ void z_arm_fault(uint32_t msp, uint32_t psp, uint32_t exc_return, _callee_saved_
 #else
 	_callee_saved_t *fault_callee_regs = callee_regs;
 
-#if defined(CONFIG_ARM_SECURE_FIRMWARE)
+#if defined(CONFIG_ARMV8_M_SE)
 	_callee_saved_t secure_callee_regs;
 
 	if (context.additional_context != NULL) {
@@ -1196,7 +1197,7 @@ void z_arm_fault(uint32_t msp, uint32_t psp, uint32_t exc_return, _callee_saved_
 		};
 		fault_callee_regs = &secure_callee_regs;
 	}
-#endif /* CONFIG_ARM_SECURE_FIRMWARE */
+#endif /* CONFIG_ARMV8_M_SE */
 
 	/* the extra exception info is not present in the original esf
 	 * so we only copy the fields before those.
