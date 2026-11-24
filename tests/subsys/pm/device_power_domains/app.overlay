@@ -24,4 +24,38 @@
 		alternate-domain = <&test_reg_chained>;
 		status = "okay";
 	};
+
+	test_reg_delay: test_reg_delay {
+		compatible = "power-domain-gpio";
+		enable-gpios = <&gpio0 3 0>;
+		startup-delay-us = <5000>;
+		#power-domain-cells = <0>;
+	};
+
+	test_dev_delay_a: test_dev_delay_a {
+		compatible = "test-device-pm";
+		power-domains = <&test_reg_delay>;
+		zephyr,startup-delay-expected-us = <30000>;
+		status = "okay";
+	};
+
+	test_dev_delay_b: test_dev_delay_b {
+		compatible = "test-device-pm";
+		power-domains = <&test_reg_delay>;
+		zephyr,startup-delay-expected-us = <10000>;
+		status = "okay";
+	};
+
+	test_dev_delay_c: test_dev_delay_c {
+		compatible = "test-device-pm";
+		power-domains = <&test_reg_delay>;
+		status = "okay";
+	};
+
+	test_dev_delay_d: test_dev_delay_d {
+		compatible = "test-device-pm";
+		power-domains = <&test_reg_delay>;
+		zephyr,startup-delay-expected-us = <20000>;
+		status = "okay";
+	};
 };

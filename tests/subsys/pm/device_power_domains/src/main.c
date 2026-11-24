@@ -180,4 +180,86 @@ ZTEST(device_power_domain, test_device_power_domain)
 	TC_PRINT("DONE\n");
 }
 
+#define TEST_REG_DELAY_STARTUP_US DT_PROP(DT_NODELABEL(test_reg_delay), startup_delay_us)
+#define TEST_DEV_DELAY_COUNT      4
+
+struct turn_on_record {
+	const struct device *dev;
+	int64_t ticks;
+};
+
+static struct turn_on_record turn_on_log[TEST_DEV_DELAY_COUNT];
+static size_t turn_on_count;
+
+static int delay_dev_pm_control(const struct device *dev, enum pm_device_action action)
+{
+	if (action == PM_DEVICE_ACTION_TURN_ON) {
+		zassert_true(turn_on_count < ARRAY_SIZE(turn_on_log));
+		turn_on_log[turn_on_count].dev = dev;
+		turn_on_log[turn_on_count].ticks = k_uptime_ticks();
+		turn_on_count++;
+	}
+	return 0;
+}
+
+#define TEST_DEV_DELAY_DEFINE(node_id)                                                             \
+	PM_DEVICE_DT_DEFINE(node_id, delay_dev_pm_control);                                        \
+	DEVICE_DT_DEFINE(node_id, dev_init, PM_DEVICE_DT_GET(node_id), NULL, NULL, POST_KERNEL,    \
+			 80, NULL);
+
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_a))
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_b))
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_c))
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_d))
+
+ZTEST(device_power_domain, test_device_power_domain_startup_delay)
+{
+	const struct device *const reg = DEVICE_DT_GET(DT_NODELABEL(test_reg_delay));
+	/* Expected TURN_ON order, ascending by zephyr,startup-delay-expected-us */
+	const struct device *const devs[TEST_DEV_DELAY_COUNT] = {
+		DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_c)),
+		DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_b)),
+		DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_d)),
+		DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_a)),
+	};
+	const uint32_t delays_us[TEST_DEV_DELAY_COUNT] = {0U, 10000U, 20000U, 30000U};
+	enum pm_device_state state;
+	int64_t start;
+
+	for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
+		zassert_ok(pm_device_runtime_enable(devs[i]));
+	}
+	zassert_ok(pm_device_runtime_enable(reg));
+	for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
+		zassert_false(pm_device_is_powered(devs[i]));
+	}
+
+	turn_on_count = 0;
+	start = k_uptime_ticks();
+	zassert_ok(pm_device_runtime_get(reg));
+	zassert_equal(turn_on_count, TEST_DEV_DELAY_COUNT);
+
+	for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
+		/* Delays are measured from when the domain is up, not cumulative */
+		uint64_t min_us = TEST_REG_DELAY_STARTUP_US + delays_us[i];
+		uint64_t elapsed_us = k_ticks_to_us_floor64(turn_on_log[i].ticks - start);
+
+		TC_PRINT("%s turned on after %llu us\n", turn_on_log[i].dev->name, elapsed_us);
+		zassert_equal(turn_on_log[i].dev, devs[i], "TURN_ON %zu ran on %s", i,
+			      turn_on_log[i].dev->name);
+		zassert_true(elapsed_us >= min_us, "%s turned on after %llu us, expected >= %llu",
+			     devs[i]->name, elapsed_us, min_us);
+		zassert_true(elapsed_us < (min_us + 1000U),
+			     "%s turned on after %llu us, expected < %llu", devs[i]->name,
+			     elapsed_us, min_us + 1000U);
+		pm_device_state_get(devs[i], &state);
+		zassert_equal(state, PM_DEVICE_STATE_SUSPENDED);
+	}
+
+	zassert_ok(pm_device_runtime_put(reg));
+	for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
+		zassert_false(pm_device_is_powered(devs[i]));
+	}
+}
+
 ZTEST_SUITE(device_power_domain, NULL, NULL, NULL, NULL, NULL);
