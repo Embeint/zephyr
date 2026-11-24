@@ -28,6 +28,7 @@ struct pd_gpio_data {
 struct pd_visitor_context {
 	const struct device *domain;
 	enum pm_device_action action;
+	int64_t powered_ticks;
 };
 
 #ifdef CONFIG_PM_DEVICE_POWER_DOMAIN
@@ -39,6 +40,18 @@ static int pd_on_domain_visitor(const struct device *dev, void *context)
 	/* Only run action if the device is on the specified domain */
 	if (!dev->pm || (dev->pm_base->domain != visitor_context->domain)) {
 		return 0;
+	}
+
+	if ((visitor_context->action == PM_DEVICE_ACTION_TURN_ON) &&
+	    (dev->pm_base->timing != NULL)) {
+		uint32_t delay_us = dev->pm_base->timing->startup_delay_expected_us;
+		int64_t elapsed_us =
+			k_ticks_to_us_floor64(k_uptime_ticks() - visitor_context->powered_ticks);
+
+		/* Wait until the device is expected to be ready */
+		if (elapsed_us < delay_us) {
+			k_sleep(K_USEC(delay_us - elapsed_us));
+		}
 	}
 
 	(void)pm_device_action_run(dev, visitor_context->action);
@@ -73,9 +86,13 @@ static int pd_gpio_pm_action(const struct device *dev,
 		/* Wait for domain to come up */
 		k_sleep(K_USEC(cfg->startup_delay_us));
 #ifdef CONFIG_PM_DEVICE_POWER_DOMAIN
-		/* Notify devices on the domain they are now powered */
+		/* Notify devices on the domain they are now powered, in the order they
+		 * are expected to be ready.
+		 */
 		context.action = PM_DEVICE_ACTION_TURN_ON;
-		(void)device_supported_foreach(dev, pd_on_domain_visitor, &context);
+		context.powered_ticks = k_uptime_ticks();
+		(void)device_supported_foreach_by_startup_delay(dev, pd_on_domain_visitor,
+								&context);
 #endif
 		break;
 	case PM_DEVICE_ACTION_SUSPEND:
