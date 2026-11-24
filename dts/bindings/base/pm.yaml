@@ -26,3 +26,24 @@ properties:
     type: phandles
     description: |
       List of power states that will disable this device power.
+
+  zephyr,startup-delay-expected-us:
+    type: int
+    description: |
+      Expected time between when power is applied and the device is ready to
+      initialise, in microseconds.
+
+  zephyr,startup-delay-maximum-us:
+    type: int
+    description: |
+      Maximum time between when power is applied and the device is ready to
+      initialise, in microseconds.
+
+  zephyr,power-cycle-duration-minimum-us:
+    type: int
+    description: |
+      Minimum time power must be off for before it can be re-applied, in
+      microseconds.
+
+      The startup and power cycle properties default to 0 when not set. Bindings
+      for specific hardware may provide datasheet values as their default.
