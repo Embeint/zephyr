@@ -205,6 +205,24 @@ typedef bool (*pm_device_action_failed_cb_t)(const struct device *dev,
 					 int err);
 
 /**
+ * @brief Device power timing
+ *
+ * Startup and power cycle timing of a device, regardless of how its power
+ * is supplied (power domain, regulator, always on). Only
+ * allocated for devices that set at least one of
+ * `zephyr,startup-delay-expected-us`, `zephyr,startup-delay-maximum-us` or
+ * `zephyr,power-cycle-duration-minimum-us`; properties that are not set are 0.
+ */
+struct pm_device_power_timing {
+	/** Expected time until device is ready to initialise */
+	uint32_t startup_delay_expected_us;
+	/** Maximum time until device is ready to initialise */
+	uint32_t startup_delay_maximum_us;
+	/** Minimum time power must be off for before it can be re-applied */
+	uint32_t cycle_delay_minimum_us;
+};
+
+/**
  * @brief Device PM info
  *
  * Structure holds fields which are common for two PM devices: generic and
@@ -221,6 +239,8 @@ struct pm_device_base {
 	/** Device usage count */
 	uint32_t usage;
 #endif /* CONFIG_PM_DEVICE_RUNTIME */
+	/** Power timing, NULL if the device does not specify any */
+	const struct pm_device_power_timing *timing;
 #ifdef CONFIG_PM_DEVICE_POWER_DOMAIN
 	/** Power Domain it belongs */
 	const struct device *domain;
@@ -284,12 +304,41 @@ BUILD_ASSERT(offsetof(struct pm_device_isr, base) == 0);
 #define Z_PM_DEVICE_RUNTIME_INIT(obj)
 #endif /* CONFIG_PM_DEVICE_RUNTIME */
 
+/* Name of the #pm_device_power_timing for the PM object @p obj */
+#define Z_PM_DEVICE_POWER_TIMING_NAME(obj) _CONCAT(obj, _power_timing)
+
+/* 1 if the node sets any of the power timing properties, 0 otherwise */
+#define Z_PM_DEVICE_HAS_POWER_TIMING(node_id)                                                      \
+	UTIL_OR(DT_NODE_HAS_PROP(node_id, zephyr_startup_delay_expected_us),                       \
+		UTIL_OR(DT_NODE_HAS_PROP(node_id, zephyr_startup_delay_maximum_us),                \
+			DT_NODE_HAS_PROP(node_id, zephyr_power_cycle_duration_minimum_us)))
+
+#define Z_PM_DEVICE_POWER_TIMING_INIT(node_id)                                                     \
+	{                                                                                          \
+		.startup_delay_expected_us =                                                       \
+			DT_PROP_OR(node_id, zephyr_startup_delay_expected_us, 0),                  \
+		.startup_delay_maximum_us =                                                        \
+			DT_PROP_OR(node_id, zephyr_startup_delay_maximum_us, 0),                   \
+		.cycle_delay_minimum_us =                                                          \
+			DT_PROP_OR(node_id, zephyr_power_cycle_duration_minimum_us, 0),            \
+	}
+
+#define Z_PM_DEVICE_POWER_TIMING_DEFINE(obj, node_id)                                              \
+	IF_ENABLED(Z_PM_DEVICE_HAS_POWER_TIMING(node_id),                                          \
+		   (static const struct pm_device_power_timing                                     \
+			    Z_PM_DEVICE_POWER_TIMING_NAME(obj) =                                   \
+				    Z_PM_DEVICE_POWER_TIMING_INIT(node_id);))
+
+/* Pointer to the #pm_device_power_timing for the PM object @p obj, or NULL */
+#define Z_PM_DEVICE_POWER_TIMING_GET(obj, node_id)                                                 \
+	COND_CODE_1(Z_PM_DEVICE_HAS_POWER_TIMING(node_id), (&Z_PM_DEVICE_POWER_TIMING_NAME(obj)), \
+		    (NULL))
+
 #ifdef CONFIG_PM_DEVICE_POWER_DOMAIN
-#define	Z_PM_DEVICE_POWER_DOMAIN_INIT(_node_id)			\
-	.domain = DEVICE_DT_GET_OR_NULL(DT_PHANDLE(_node_id,	\
-				   power_domains)),
+#define Z_PM_DEVICE_POWER_DOMAIN_INIT(node_id)                                                     \
+	.domain = DEVICE_DT_GET_OR_NULL(DT_PHANDLE(node_id, power_domains)),
 #else
-#define Z_PM_DEVICE_POWER_DOMAIN_INIT(obj)
+#define Z_PM_DEVICE_POWER_DOMAIN_INIT(node_id)
 #endif /* CONFIG_PM_DEVICE_POWER_DOMAIN */
 
 /**
@@ -324,6 +373,7 @@ BUILD_ASSERT(offsetof(struct pm_device_isr, base) == 0);
 		.flags = ATOMIC_INIT(Z_PM_DEVICE_FLAGS(node_id) | (_flags)), \
 		.state = PM_DEVICE_STATE_ACTIVE,			     \
 		.action_cb = pm_action_cb,				     \
+		.timing = Z_PM_DEVICE_POWER_TIMING_GET(obj, node_id),	     \
 		Z_PM_DEVICE_POWER_DOMAIN_INIT(node_id)			     \
 	}
 
@@ -380,6 +430,7 @@ BUILD_ASSERT(offsetof(struct pm_device_isr, base) == 0);
  */
 #define Z_PM_DEVICE_DEFINE(node_id, dev_id, pm_action_cb, isr_safe)		\
 	Z_PM_DEVICE_DEFINE_SLOT(dev_id);					\
+	Z_PM_DEVICE_POWER_TIMING_DEFINE(Z_PM_DEVICE_NAME(dev_id), node_id)	\
 	static struct COND_CODE_1(isr_safe, (pm_device_isr), (pm_device))	\
 		Z_PM_DEVICE_NAME(dev_id) =					\
 		Z_PM_DEVICE_INIT(Z_PM_DEVICE_NAME(dev_id), node_id,		\
