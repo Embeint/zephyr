@@ -613,5 +613,81 @@ ZTEST(power_domain_1cpu, test_power_domain_add_remove_unsupported)
 	zassert_false(pm_device_on_power_domain(devc));
 }
 
+#define TEST_DOMAIN_DELAY DT_NODELABEL(test_domain_delay)
+
+DEVICE_DT_DEFINE(TEST_DOMAIN_DELAY, NULL, NULL, NULL, NULL, POST_KERNEL, 10, NULL);
+
+#define TEST_DEV_DELAY_DEFINE(node_id)                                                             \
+	PM_DEVICE_DT_DEFINE(node_id, deva_pm_action);                                              \
+	DEVICE_DT_DEFINE(node_id, NULL, PM_DEVICE_DT_GET(node_id), NULL, NULL, POST_KERNEL, 20,    \
+			 NULL);
+
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_a))
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_b))
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_c))
+TEST_DEV_DELAY_DEFINE(DT_NODELABEL(test_dev_delay_d))
+
+struct delay_visitor_context {
+	const struct device *visited[4];
+	size_t count;
+	size_t limit;
+};
+
+static uint32_t expected_delay(const struct device *dev)
+{
+	const struct pm_device_power_timing *timing = dev->pm_base->timing;
+
+	return (timing != NULL) ? timing->startup_delay_expected_us : 0;
+}
+
+static int delay_visitor(const struct device *dev, void *context)
+{
+	struct delay_visitor_context *ctx = context;
+
+	if (ctx->count >= ctx->limit) {
+		return -ENOSPC;
+	}
+	ctx->visited[ctx->count++] = dev;
+	return 0;
+}
+
+ZTEST(power_domain_1cpu, test_supported_foreach_by_startup_delay)
+{
+	const struct device *delay_domain = DEVICE_DT_GET(TEST_DOMAIN_DELAY);
+	const struct device *dev_a = DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_a));
+	const struct device *dev_c = DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_c));
+	struct delay_visitor_context ctx = {.limit = ARRAY_SIZE(ctx.visited)};
+	uint32_t previous = 0;
+
+	/* Power timing is only allocated for devices that specify it */
+	zassert_not_null(dev_a->pm_base->timing);
+	zassert_equal(dev_a->pm_base->timing->startup_delay_expected_us, 300);
+	zassert_equal(dev_a->pm_base->timing->startup_delay_maximum_us, 0);
+	zassert_is_null(dev_c->pm_base->timing);
+
+	zassert_equal(device_supported_foreach_by_startup_delay(delay_domain, delay_visitor, &ctx),
+		      4);
+	zassert_equal(ctx.count, 4);
+
+	/* Visited in non-decreasing delay order, each device exactly once */
+	zassert_equal(ctx.visited[0], dev_c);
+	zassert_equal(ctx.visited[3], dev_a);
+	zassert_not_equal(ctx.visited[1], ctx.visited[2]);
+	for (size_t i = 0; i < ctx.count; i++) {
+		uint32_t delay = expected_delay(ctx.visited[i]);
+
+		zassert_true(delay >= previous, "Device %zu visited out of order", i);
+		previous = delay;
+	}
+	zassert_equal(expected_delay(ctx.visited[1]), 100);
+	zassert_equal(expected_delay(ctx.visited[2]), 100);
+
+	/* Visitor errors halt iteration */
+	ctx = (struct delay_visitor_context){.limit = 2};
+	zassert_equal(device_supported_foreach_by_startup_delay(delay_domain, delay_visitor, &ctx),
+		      -ENOSPC);
+	zassert_equal(ctx.count, 2);
+}
+
 ZTEST_SUITE(power_domain_1cpu, NULL, NULL, ztest_simple_1cpu_before,
 			ztest_simple_1cpu_after, NULL);

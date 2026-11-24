@@ -58,4 +58,37 @@
 		power-domains = <&test_domain_resume_fail>;
 		status = "okay";
 	};
+
+	test_domain_delay: test_domain_delay {
+		compatible = "power-domain";
+		#power-domain-cells = <0>;
+		status = "okay";
+	};
+
+	test_dev_delay_a: test_dev_delay_a {
+		compatible = "test-device-pm";
+		power-domains = <&test_domain_delay>;
+		zephyr,startup-delay-expected-us = <300>;
+		status = "okay";
+	};
+
+	test_dev_delay_b: test_dev_delay_b {
+		compatible = "test-device-pm";
+		power-domains = <&test_domain_delay>;
+		zephyr,startup-delay-expected-us = <100>;
+		status = "okay";
+	};
+
+	test_dev_delay_c: test_dev_delay_c {
+		compatible = "test-device-pm";
+		power-domains = <&test_domain_delay>;
+		status = "okay";
+	};
+
+	test_dev_delay_d: test_dev_delay_d {
+		compatible = "test-device-pm";
+		power-domains = <&test_domain_delay>;
+		zephyr,startup-delay-expected-us = <100>;
+		status = "okay";
+	};
 };
