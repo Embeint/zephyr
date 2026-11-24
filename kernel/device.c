@@ -13,6 +13,7 @@
 #include <zephyr/sys/kobject.h>
 #include <zephyr/internal/syscall_handler.h>
 #include <zephyr/toolchain.h>
+#include <zephyr/pm/device.h>
 #include <zephyr/pm/device_runtime.h>
 
 int do_device_init(const struct device *dev)
@@ -272,6 +273,62 @@ int device_supported_foreach(const struct device *dev,
 	const device_handle_t *handles = device_supported_handles_get(dev, &handle_count);
 
 	return device_visitor(handles, handle_count, visitor_cb, context);
+}
+
+static uint32_t device_startup_delay_expected(const struct device *dev)
+{
+#ifdef CONFIG_PM_DEVICE
+	if ((dev->pm_base != NULL) && (dev->pm_base->timing != NULL)) {
+		return dev->pm_base->timing->startup_delay_expected_us;
+	}
+#else
+	ARG_UNUSED(dev);
+#endif /* CONFIG_PM_DEVICE */
+	return 0;
+}
+
+int device_supported_foreach_by_startup_delay(const struct device *dev,
+					      device_visitor_callback_t visitor_cb, void *context)
+{
+	size_t handle_count = 0;
+	const device_handle_t *handles = device_supported_handles_get(dev, &handle_count);
+	size_t visited = 0;
+	uint32_t previous = 0;
+	bool first = true;
+
+	/* Each pass visits every device sharing the smallest delay not yet visited */
+	while (visited < handle_count) {
+		uint32_t current = UINT32_MAX;
+
+		for (size_t i = 0; i < handle_count; i++) {
+			const struct device *rdev = device_from_handle(handles[i]);
+			uint32_t delay = device_startup_delay_expected(rdev);
+
+			if ((first || (delay > previous)) && (delay < current)) {
+				current = delay;
+			}
+		}
+
+		for (size_t i = 0; i < handle_count; i++) {
+			const struct device *rdev = device_from_handle(handles[i]);
+			int rc;
+
+			if (device_startup_delay_expected(rdev) != current) {
+				continue;
+			}
+
+			rc = visitor_cb(rdev, context);
+			if (rc < 0) {
+				return rc;
+			}
+			visited++;
+		}
+
+		previous = current;
+		first = false;
+	}
+
+	return handle_count;
 }
 
 #endif /* CONFIG_DEVICE_DEPS */

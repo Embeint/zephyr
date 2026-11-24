@@ -36,7 +36,7 @@ extern "C" {
  * @brief Device Model
  * @defgroup device_model Device Model
  * @since 1.0
- * @version 1.1.0
+ * @version 1.2.0
  * @{
  */
 
@@ -916,6 +916,40 @@ int device_required_foreach(const struct device *dev,
 int device_supported_foreach(const struct device *dev,
 			     device_visitor_callback_t visitor_cb,
 			     void *context);
+
+/**
+ * @brief Visit every device that @p dev directly supports, ordered by expected
+ * startup delay.
+ *
+ * Behaves like device_supported_foreach(), except that devices are visited in
+ * ascending order of their expected startup delay
+ * (`zephyr,startup-delay-expected-us`). Devices with equal delays are visited
+ * in the same relative order as device_supported_foreach().
+ *
+ * Devices without a PM object or without power timing, or all devices when
+ * @kconfig{CONFIG_PM_DEVICE} is disabled, are treated as having an expected
+ * startup delay of zero.
+ *
+ * No memory is allocated; the cost of the iteration is O(N * D), where N is
+ * the number of supported devices and D the number of distinct delays.
+ *
+ * If the @p visitor_cb function returns a negative value iteration is halted,
+ * and the returned value from the visitor is returned from this function.
+ *
+ * @note This API is not available to unprivileged threads.
+ *
+ * @param dev a device of interest. The devices that this device supports
+ * will be used as the set of devices to visit. This parameter must not be null.
+ * @param visitor_cb the function that should be invoked on each device in the
+ * support set. This parameter must not be null.
+ * @param context state that is passed through to the visitor function. This
+ * parameter may be null if @p visitor_cb tolerates a null @p context.
+ *
+ * @return The number of devices that were visited if all visits succeed, or the
+ * negative value returned from the first visit that did not succeed.
+ */
+int device_supported_foreach_by_startup_delay(const struct device *dev,
+					      device_visitor_callback_t visitor_cb, void *context);
 
 #endif /* CONFIG_DEVICE_DEPS */
 
