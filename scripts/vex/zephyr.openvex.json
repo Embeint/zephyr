@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Embeint/zephyr/scripts/vex/zephyr.openvex.json",
   "author": "Embeint Holdings Pty Ltd",
-  "timestamp": "2026-11-25T06:34:43Z",
-  "version": 13,
+  "timestamp": "2026-11-29T22:59:42Z",
+  "version": 14,
   "statements": [
     {
       "vulnerability": {
@@ -1932,6 +1932,116 @@
       ],
       "status": "fixed",
       "status_notes": "Fixed in the Embeint v4.4.2 branch by backporting v4.4-branch commits 5ce75720911, 7a3728f7f3d, 8f5859b2e44 and 9b546000c33 (upstream fix 63ddd9d5463e and related changes, v4.4-branch PR #121140). Fix commits: 6e4c3f3b66c1ab62fed98d7c09137655d1dc9b24 08c012aa6739ab4b64e472b1015105175d510296 f59c85c2e8f6140f116838c7f1b7ea3e2a0c3cf7 550671af84b6bed64d92037276e3bdb3bda5a9c9"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102963"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed in the Embeint v4.4.2 branch by backporting upstream 50a1257c045a (main PR #120194), adapted so the v4.4.2 query timeout handler also cancels by the original query hash. Fix commits: 81f90ac8f6c263c88b59b0b73e11c23c7b1e0cdc"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102962"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed in the Embeint v4.4.2 branch by backporting v4.4-branch commit b753e8603bd (upstream fix 7b68698aebe9, v4.4-branch PR #121301). Fix commits: 1ca1361657d50f2cd4892a7064038a7300df473d"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102957"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is only reachable by untrusted callers through the PWM capture system call (CONFIG_USERSPACE with CONFIG_PWM_CAPTURE), which are not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102960"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the Grow R502-A fingerprint sensor driver (CONFIG_GROW_R502A), which is not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102959"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the Grow R502-A fingerprint sensor driver (CONFIG_GROW_R502A), which is not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-90592"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the ITE it51xxx I2C target buffer mode (CONFIG_I2C_TARGET_BUFFER_MODE), which is not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-104928"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the k_thread_stack_space_get() system call verifier, only reachable with CONFIG_USERSPACE and CONFIG_NO_RUNTIME_CHECKS or CONFIG_ASSERT_ON_ERRORS, which are not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
     }
   ]
 }
