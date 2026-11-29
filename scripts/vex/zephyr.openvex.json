@@ -102,14 +102,14 @@
       },
       "products": [
         {
-          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.1:-:*:*:*:*:*:*",
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
           "identifiers": {
-            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.1:-:*:*:*:*:*:*"
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
           }
         }
       ],
       "status": "fixed",
-      "status_notes": "Fixed in the Embeint v4.4.1 branch by d11e44911512 (backport of upstream ef47bdf328b4, first released in v4.4.2). Fix commits: d11e44911512c1a3fb6d8a23a3e27987e1f26c3b"
+      "status_notes": "Fixed in v4.4.2 by v4.4-branch commit 1658993fb827 (backport of upstream ef47bdf328b4); CVE record affected range does not account for the v4.4-branch backport. Fix commits: 1658993fb827d04cc933a7b8ef933f9f1e4474f8"
     },
     {
       "vulnerability": {
