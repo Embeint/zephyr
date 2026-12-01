@@ -262,4 +262,18 @@ ZTEST(device_power_domain, test_device_power_domain_startup_delay)
 	}
 }
 
+ZTEST(device_power_domain, test_device_power_domain_startup_delay_variation)
+{
+	const struct device *const dev_b = DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_b));
+	const struct device *const dev_c = DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_c));
+	const struct device *const dev_d = DEVICE_DT_GET(DT_NODELABEL(test_dev_delay_d));
+
+	/* Expected 20 ms, maximum 50 ms */
+	zassert_equal(pm_device_startup_delay_variation_us(dev_d), 30000U);
+	/* No maximum */
+	zassert_equal(pm_device_startup_delay_variation_us(dev_b), 0U);
+	/* No power timing */
+	zassert_equal(pm_device_startup_delay_variation_us(dev_c), 0U);
+}
+
 ZTEST_SUITE(device_power_domain, NULL, NULL, NULL, NULL, NULL);
