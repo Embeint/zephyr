@@ -10,6 +10,7 @@
 #include <zephyr/drivers/regulator.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/__assert.h>
 #include <stdio.h>
@@ -20,7 +21,12 @@
 
 LOG_MODULE_REGISTER(si7006, CONFIG_SENSOR_LOG_LEVEL);
 
+/* Interval between bus probes while the sensor may still be starting up */
+#define SI7006_READY_RETRY_MS 5
+
 struct si7006_data {
+	/** Time by which the sensor must have finished starting up */
+	k_timepoint_t ready;
 	uint16_t temperature;
 	uint16_t humidity;
 };
@@ -173,6 +179,59 @@ static int si7006_channel_get(const struct device *dev,
 	}
 }
 
+/**
+ * @brief Wait for the sensor to finish starting up after power was applied
+ *
+ * @return 0 once the sensor responds, negative error code if it did not
+ * respond before its maximum startup delay elapsed
+ */
+static int si7006_wait_ready(const struct device *dev)
+{
+	struct si7006_data *si_data = dev->data;
+	const struct si7006_config *config = dev->config;
+	uint8_t user_reg;
+	bool responded;
+	int retval;
+
+	if (sys_timepoint_expired(si_data->ready)) {
+		return 0;
+	}
+
+	/* The sensor NAKs its address until it has finished starting up */
+	responded = WAIT_FOR_TIMEPOINT(
+		(retval = i2c_reg_read_byte_dt(&config->i2c, SI7006_READ_HUMIDITY_TEMP_CONTR,
+					       &user_reg)) == 0,
+		si_data->ready, k_msleep(SI7006_READY_RETRY_MS));
+	if (!responded) {
+		LOG_ERR("not ready after power on: %d", retval);
+		return retval;
+	}
+
+	si_data->ready = sys_timepoint_calc(K_NO_WAIT);
+	return 0;
+}
+
+static int si7006_pm_action(const struct device *dev, enum pm_device_action action)
+{
+	struct si7006_data *si_data = dev->data;
+
+	switch (action) {
+	case PM_DEVICE_ACTION_TURN_ON:
+		/* Domain waited for the expected startup delay, sensor may need longer */
+		si_data->ready =
+			sys_timepoint_calc(K_USEC(pm_device_startup_delay_variation_us(dev)));
+		return 0;
+	case PM_DEVICE_ACTION_RESUME:
+		return si7006_wait_ready(dev);
+	case PM_DEVICE_ACTION_SUSPEND:
+	case PM_DEVICE_ACTION_TURN_OFF:
+		/* No configuration to save or restore */
+		return 0;
+	default:
+		return -ENOTSUP;
+	}
+}
+
 static DEVICE_API(sensor, si7006_api) = {
 	.sample_fetch = &si7006_sample_fetch,
 	.channel_get = &si7006_channel_get,
@@ -202,7 +261,7 @@ static int si7006_init(const struct device *dev)
 
 	LOG_DBG("si7006 init ok");
 
-	return 0;
+	return pm_device_driver_init(dev, si7006_pm_action);
 }
 
 #define SI7006_DEFINE(inst, name, temp_cmd)						\
@@ -214,7 +273,9 @@ static int si7006_init(const struct device *dev)
 		.read_temp_cmd = temp_cmd,						\
 	};										\
 											\
-	SENSOR_DEVICE_DT_INST_DEFINE(inst, si7006_init, NULL,				\
+	PM_DEVICE_DT_INST_DEFINE(inst, si7006_pm_action);				\
+											\
+	SENSOR_DEVICE_DT_INST_DEFINE(inst, si7006_init, PM_DEVICE_DT_INST_GET(inst),	\
 				     &si7006_data_##name##_##inst,			\
 				     &si7006_config_##name##_##inst,			\
 				     POST_KERNEL, CONFIG_SENSOR_INIT_PRIORITY,		\

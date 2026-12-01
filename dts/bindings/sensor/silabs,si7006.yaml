@@ -14,3 +14,10 @@ description: |
 compatible: "silabs,si7006"
 
 include: sensirion,sht21.yaml
+
+properties:
+  zephyr,startup-delay-expected-us:
+    default: 25000
+
+  zephyr,startup-delay-maximum-us:
+    default: 80000
