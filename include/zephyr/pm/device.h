@@ -26,7 +26,7 @@ extern "C" {
  * @brief Device Power Management API
  * @defgroup subsys_pm_device Device
  * @since 2.7
- * @version 1.0.0
+ * @version 1.1.0
  * @ingroup subsys_pm
  * @{
  */
@@ -893,6 +893,36 @@ static inline int pm_device_driver_deinit(const struct device *dev, pm_device_ac
 }
 
 #endif /* CONFIG_PM_DEVICE */
+
+/**
+ * @brief Get the startup delay variation of a device.
+ *
+ * Difference between `zephyr,startup-delay-maximum-us` and
+ * `zephyr,startup-delay-expected-us`. Power domains run
+ * PM_DEVICE_ACTION_TURN_ON once the expected startup delay has elapsed, so a
+ * driver may need to wait or retry for up to this long afterwards.
+ *
+ * @param dev Device instance.
+ *
+ * @return Startup delay variation in microseconds. 0 if the device has no
+ * power timing, the maximum is not larger than the expected delay, or
+ * @kconfig{CONFIG_PM_DEVICE} is disabled.
+ */
+static inline uint32_t pm_device_startup_delay_variation_us(const struct device *dev)
+{
+#ifdef CONFIG_PM_DEVICE
+	const struct pm_device_power_timing *timing =
+		(dev->pm_base != NULL) ? dev->pm_base->timing : NULL;
+
+	if ((timing != NULL) &&
+	    (timing->startup_delay_maximum_us > timing->startup_delay_expected_us)) {
+		return timing->startup_delay_maximum_us - timing->startup_delay_expected_us;
+	}
+#else
+	ARG_UNUSED(dev);
+#endif /* CONFIG_PM_DEVICE */
+	return 0;
+}
 
 /** @} */
 
