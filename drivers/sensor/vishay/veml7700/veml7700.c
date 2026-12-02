@@ -149,13 +149,47 @@ static void veml7700_sleep_by_integration_time(const struct veml7700_data *data)
 	}
 }
 
+static bool veml7700_is_high_gain(enum veml7700_als_gain gain)
+{
+	return gain == VEML7700_ALS_GAIN_1 || gain == VEML7700_ALS_GAIN_2;
+}
+
+/*
+ * Non-linearity correction for gain 1/4 and 1/8 from the "Designing the
+ * VEML7700 Into an Application" application note:
+ * lux = 6.0135e-13 x^4 - 9.3924e-09 x^3 + 8.1488e-05 x^2 + 1.0023 x
+ *
+ * The polynomial was fitted to uncorrected readings of up to roughly 22 klx
+ * (about 100 klx actual), and beyond that the x^4 term grows without bound.
+ * The input is clamped where the corrected value reaches the datasheet's
+ * maximum detectable illuminance of about 140 klx, so brighter light reports
+ * that maximum.
+ */
+#define VEML7700_CORRECTION_LUX_MAX 24000.0f
+
+static uint32_t veml7700_correct_lux(float lux)
+{
+	lux = MIN(lux, VEML7700_CORRECTION_LUX_MAX);
+
+	return lux * (1.0023f + lux * (8.1488e-05f + lux * (-9.3924e-09f + lux * 6.0135e-13f)));
+}
+
 static int veml7700_counts_to_lux(const struct veml7700_data *data, uint16_t counts,
 				  uint32_t *lux)
 {
+	float raw_lux;
+
 	if (!is_veml7700_gain_in_range(data->gain) || !is_veml7700_it_in_range(data->it)) {
 		return -EINVAL;
 	}
-	*lux = counts * veml7700_resolution[data->gain][data->it];
+
+	raw_lux = counts * veml7700_resolution[data->gain][data->it];
+	if (veml7700_is_high_gain(data->gain)) {
+		/* Gain 1 and 2 are only used at low light levels, where they are linear */
+		*lux = raw_lux;
+	} else {
+		*lux = veml7700_correct_lux(raw_lux);
+	}
 	return 0;
 }
 
