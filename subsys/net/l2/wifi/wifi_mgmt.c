@@ -961,6 +961,9 @@ static int wifi_iface_status(uint64_t mgmt_request, struct net_if *iface,
 		return -EINVAL;
 	}
 
+	/* Drivers that do not report the bandwidth leave it unknown */
+	status->bandwidth = WIFI_FREQ_BANDWIDTH_UNKNOWN;
+
 	return wifi_mgmt_api->iface_status(dev, iface, status);
 }
 NET_MGMT_REGISTER_REQUEST_HANDLER(NET_REQUEST_WIFI_IFACE_STATUS, wifi_iface_status);
