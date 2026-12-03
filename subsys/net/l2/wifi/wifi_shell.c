@@ -1266,6 +1266,7 @@ static int cmd_wifi_status(const struct shell *sh, size_t argc, char *argv[])
 					  sizeof(mac_string_buf)));
 		PR("Band: %s\n", wifi_band_txt(status.band));
 		PR("Channel: %d\n", status.channel);
+		PR("Bandwidth: %s\n", wifi_bandwidth_txt(status.bandwidth));
 		PR("Security: %s %s\n", wifi_wpa3_enterprise_txt(status.wpa3_ent_type),
 								wifi_security_txt(status.security));
 		PR("MFP: %s\n", wifi_mfp_txt(status.mfp));
@@ -1333,6 +1334,7 @@ static int cmd_wifi_ap_status(const struct shell *sh, size_t argc, char *argv[])
 						 sizeof(mac_string_buf)));
 	PR("Band: %s\n", wifi_band_txt(status.band));
 	PR("Channel: %d\n", status.channel);
+	PR("Bandwidth: %s\n", wifi_bandwidth_txt(status.bandwidth));
 	PR("Security: %s %s\n", wifi_wpa3_enterprise_txt(status.wpa3_ent_type),
 							wifi_security_txt(status.security));
 	PR("MFP: %s\n", wifi_mfp_txt(status.mfp));
