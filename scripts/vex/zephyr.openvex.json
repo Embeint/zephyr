@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Embeint/zephyr/scripts/vex/zephyr.openvex.json",
   "author": "Embeint Holdings Pty Ltd",
-  "timestamp": "2026-12-03T01:52:52Z",
-  "version": 17,
+  "timestamp": "2026-12-06T04:52:42Z",
+  "version": 18,
   "statements": [
     {
       "vulnerability": {
@@ -2261,6 +2261,38 @@
       ],
       "status": "fixed",
       "status_notes": "Fixed in the Embeint v4.4.2 branch by backporting v4.4-branch commit 5bd71787fa3 (upstream fix ad57e7b86f55, v4.4-branch PR #122048). Fix commits: 89a55d39844b98dae0e8aecfe1a00ad7ae06c512"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-105418"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the SocketCAN socket option handlers (CONFIG_NET_SOCKETS_CAN) and only crosses a privilege boundary with CONFIG_USERSPACE, neither of which is used by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-86092"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the I2S configure syscall verifier (CONFIG_USERSPACE with CONFIG_DYNAMIC_OBJECTS), which is not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
     }
   ]
 }
