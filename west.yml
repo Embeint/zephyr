@@ -23,6 +23,8 @@ manifest:
       url-base: https://github.com/zephyrproject-rtos
     - name: babblesim
       url-base: https://github.com/BabbleSim
+    - name: embeint
+      url-base: https://github.com/embeint
 
   group-filter: [-babblesim, -optional, -testing]
 
@@ -408,7 +410,8 @@ manifest:
       groups:
         - tee
     - name: trusted-firmware-m
-      revision: 3d46d29fb296af1ff278ea3216e6fe0289a8fa7a
+      remote: embeint
+      revision: 45ff2fcc2036312a18aed322cc422788a560c175
       path: modules/tee/tf-m/trusted-firmware-m
       groups:
         - tee
