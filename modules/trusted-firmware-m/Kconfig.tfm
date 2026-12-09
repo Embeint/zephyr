@@ -256,6 +256,7 @@ config TFM_BL2
 config TFM_ZEPHYR_4_2_COMPATIBILITY
 	bool "Support upgrading devices originally flashed with Zephyr v4.2"
 	depends on TFM_BL2
+	imply TFM_ZEPHYR_4_4_COMPATIBILITY
 	help
 	  For Zephyr v4.2, the included version of TF-M (v2.2.0) had a provisioning
 	  structure field (profile_definition) that changed size from 32 bytes to 48 bytes.
@@ -266,6 +267,31 @@ config TFM_ZEPHYR_4_2_COMPATIBILITY
 	  This option sets the `PROFILE_DEFINITION_LARGE` define in TF-M, which reverts the
 	  structure field back to 48 bytes. This MUST ONLY be set for applications originally
 	  programmed with a v4.2 Zephyr release.
+
+	  This option MUST remain set for all future upgrades.
+
+config TFM_ZEPHYR_4_4_COMPATIBILITY
+	bool "Support upgrading devices originally flashed with Zephyr v4.4 or earlier"
+	depends on TFM_BL2
+	help
+	  The version of TF-M included in Zephyr v4.5 (v2.3) changed the layout of the
+	  default flash OTP region compared to all earlier releases:
+	    * The BL2 ROTPK slots shrank, as Zephyr no longer builds TF-M with
+	      MCUBOOT_BUILTIN_KEY. For EC-P256 each slot was 68 bytes, it is now 32.
+	    * A new 'bl2_rotpk_policies' field was added after the ROTPK slots.
+	  As the bootloader is not updated by a firmware upgrade, the secure image no longer
+	  finds the OTP fields where the bootloader placed them. The OTP region is then
+	  recreated from scratch, resetting the lifecycle state and rollback counters.
+
+	  This option restores the OTP layout of Zephyr v4.4 and earlier without changing
+	  how image signatures are verified. This MUST ONLY be set for applications
+	  originally programmed with Zephyr v4.4 or earlier.
+
+	  As devices originally programmed with Zephyr v4.2 also have this layout, the option
+	  is enabled by default with TFM_ZEPHYR_4_2_COMPATIBILITY. Only disable it for
+	  applications that set TFM_ZEPHYR_4_2_COMPATIBILITY on devices originally
+	  programmed with Zephyr v4.5 or later. A single image cannot support both groups of
+	  devices.
 
 	  This option MUST remain set for all future upgrades.
 
