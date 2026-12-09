@@ -182,6 +182,12 @@ if(TFM_PARTITION_CRYPTO AND NOT PLATFORM_DEFAULT_CRYPTO_KEYS)
             DESTINATION ${INSTALL_INTERFACE_INC_DIR}/crypto_keys)
 endif()
 
+if(TFM_PARTITION_CRYPTO AND NRF_TFM_CRYPTO_EXTRA_CMAKE)
+    # Out-of-tree crypto partition extensions (e.g. accelerator integrations through
+    # TF_PSA_CRYPTO_DISPATCH_DIR). The crypto partition targets exist at this point.
+    include(${NRF_TFM_CRYPTO_EXTRA_CMAKE})
+endif()
+
 if(TFM_PARTITION_PLATFORM)
 install(FILES       include/tfm_ioctl_api.h
                     include/device_cfg.h
