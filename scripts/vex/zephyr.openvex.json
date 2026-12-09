@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Embeint/zephyr/scripts/vex/zephyr.openvex.json",
   "author": "Embeint Holdings Pty Ltd",
-  "timestamp": "2026-12-07T11:29:34Z",
-  "version": 19,
+  "timestamp": "2026-12-09T01:33:14Z",
+  "version": 20,
   "statements": [
     {
       "vulnerability": {
@@ -2372,6 +2372,84 @@
       ],
       "status": "fixed",
       "status_notes": "Fixed in the Embeint v4.4.2 branch by backporting v4.4-branch commits 3484febeca8, 36fcb168371 and 2fc630e736f (upstream fixes f98adb866fc0, b95d76889bbc and 03182a8c2398, v4.4-branch PR #122103). Fix commits: 7d0b6c77221f7f0c513e929adbc638a8b10e8c0b 24d99417c22a4d7cbb94ca7b0b222b9b322ba9b4 2e6dc9b266a8ff410aa07f03611762361a09cc82"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107924"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed in the Embeint v4.4.2 branch by backporting v4.4-branch commit e92a45e2fc8 (upstream fix 52d1810d0fcf, v4.4-branch PR #122083), together with its prerequisites 5a8703cdb1e and 45e4bdc4700 (CoAP client ACK/RST reply address fix and its test). Fix commits: 441e75c72a8b1e8b824cd6872c00b3c5fb8a88bc 4148a6910a0f6538c80d2f422ae0c55b2867f696 761fa7ece572ebf232166eb62a80e7a54a294e4f"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107925"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed in the Embeint v4.4.2 branch by backporting v4.4-branch commits a9598846ceb and b0ddfea6ba4 (upstream fixes 3fc3e86ab1f6 and b4d97f5712e6, v4.4-branch PR #122095), together with the v4.4-branch neighbor pending queue reference counting fixes ad110176ab0, 759d4f980e1, 4f88223ede3, c3d96e8e1d9, 0830379183d and 56837315930 that the regression test depends on. Fix commits: 92c09590fd3627e879909e011dc38f73a0d66096 1b92d0a2a32c50c20dd7ec9f34499addc58030e4 264559921acfec02f98dd6fc9586550d3d81d358 9033fbf36c6524655f486fd93fcc2624600abc2b 02951773fc14d696b2eded900c7bcc6d26cab696 6604039defc60e82bd4fa5101bd661fa0b228261 657c8db76c8730b19a3632a6df054d51ed18d08a dea2c59646735e8e2dfe1d807cc8fb5f0e5849e7"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107926"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the PTP stack, which is not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107923"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the EC host command STM32 SPI backend (CONFIG_EC_HOST_CMD_BACKEND_SPI), which is not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-110173"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:o:zephyrproject:zephyr:4.4.2:-:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "affected",
+      "status_notes": "Vulnerable code is in the EC host command subsystem (CONFIG_EC_HOST_CMD), which is not enabled by Infuse-IoT.",
+      "action_statement": "Fix will not be backported: not standard Infuse-IoT feature"
     }
   ]
 }
