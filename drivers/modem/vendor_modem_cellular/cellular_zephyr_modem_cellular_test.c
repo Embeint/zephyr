@@ -170,6 +170,8 @@ static const struct uart_emul_device_api test_emul_api;
 					DT_INST_PROP(inst, reset_power_on_delay_ms),               \
 				.power_pulse_duration_ms =                                         \
 					DT_INST_PROP(inst, power_pulse_duration_ms),               \
+				.shutdown_power_pulse_duration_ms =                                \
+					DT_INST_PROP(inst, shutdown_power_pulse_duration_ms),      \
 				.reset_pulse_duration_ms =                                         \
 					DT_INST_PROP(inst, reset_pulse_duration_ms),               \
 				.cmux_disconnect_timeout_ms =                                      \
