@@ -65,6 +65,7 @@ enum modem_cellular_state {
 	MODEM_CELLULAR_STATE_SET_BAUDRATE,
 	MODEM_CELLULAR_STATE_RUN_INIT_SCRIPT,
 	MODEM_CELLULAR_STATE_CONNECT_CMUX,
+	MODEM_CELLULAR_STATE_OPEN_USER_PIPES,
 	MODEM_CELLULAR_STATE_OPEN_DLCI1,
 	MODEM_CELLULAR_STATE_OPEN_DLCI2,
 	MODEM_CELLULAR_STATE_RUN_BOARD_INIT_SCRIPT,
@@ -91,6 +92,8 @@ enum modem_cellular_event {
 	MODEM_CELLULAR_EVENT_CMUX_DISCONNECTED,
 	MODEM_CELLULAR_EVENT_DLCI1_OPENED,
 	MODEM_CELLULAR_EVENT_DLCI2_OPENED,
+	MODEM_CELLULAR_EVENT_USER_PIPE_OPENED,
+	MODEM_CELLULAR_EVENT_USER_PIPE_CLOSED,
 	MODEM_CELLULAR_EVENT_TIMEOUT,
 	MODEM_CELLULAR_EVENT_REGISTERED,
 	MODEM_CELLULAR_EVENT_DEREGISTERED,
@@ -233,6 +236,8 @@ struct modem_cellular_data {
 	bool cmux_connect_failed;
 	/** Set once the UART has opened for the CMUX connect attempt. */
 	bool cmux_bus_opened;
+	/** Index of the user pipe being set up. */
+	uint8_t user_pipe_index;
 
 #if defined(CONFIG_MODEM_CELLULAR_STATS)
 	/** Operational statistics, exposed via cellular_get_stats(). */
@@ -280,7 +285,7 @@ struct modem_cellular_config_scripts {
 	const struct modem_chat_script *periodic;
 	/** Optional script that prepares the modem for power-off. */
 	const struct modem_chat_script *shutdown;
-	/** Optional script for configuring DLCI channels after opening */
+	/** Optional script for configuring DLCI channels after opening, including user pipes */
 	const struct modem_chat_script *dlci_setup;
 };
 

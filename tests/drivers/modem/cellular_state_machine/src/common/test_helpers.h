@@ -58,6 +58,8 @@ enum boot_step {
 	 * test_backend_cmux_connect_finish()
 	 */
 	BOOT_CMUX_PENDING,
+	/* DLCI setup command sent on the first user pipe, unanswered */
+	BOOT_USER_PIPE_SETUP,
 	/* DLCI setup command sent on DLCI1, unanswered */
 	BOOT_DLCI1_SETUP,
 	/* DLCI setup command sent on DLCI2, unanswered */
@@ -96,6 +98,9 @@ void expect_no_line(k_timeout_t timeout);
 
 /* Assert that the driver reads every response injected on @p pipe */
 void expect_read(enum test_backend_pipe_id pipe);
+
+/* Answer the DLCI setup command the driver sends on each user pipe after the CMUX connects */
+void answer_user_pipe_setup(void);
 
 /* Respond "OK" on @p pipe */
 void ok(enum test_backend_pipe_id pipe);

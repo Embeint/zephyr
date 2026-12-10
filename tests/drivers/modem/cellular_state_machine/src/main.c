@@ -155,7 +155,10 @@ ZTEST(modem_cellular_state_machine, test_deregistration_without_ppp_dead)
 	expect_state(modem, TEST_BACKEND_STATE_LINK_UP);
 }
 
-/* User pipes are connected while the CMUX is up, each carrying its own DLCI */
+/*
+ * User pipes are set up with the DLCI setup script and closed again once the CMUX
+ * connects, then connected while the CMUX is up, each carrying its own DLCI
+ */
 ZTEST(modem_cellular_state_machine, test_user_pipes)
 {
 	static const char cmd[] = "AT+USER\r";
@@ -175,12 +178,21 @@ ZTEST(modem_cellular_state_machine, test_user_pipes)
 	}
 
 	test_backend_cmux_connect_finish(true);
+	for (size_t i = 0; i < ARRAY_SIZE(user_pipes); i++) {
+		expect_line(user_pipes[i].pipe, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
+		zassert_false(modem_pipelink_is_connected(user_pipes[i].link),
+			      "user pipe %zu connected before its setup", i);
+		ok(user_pipes[i].pipe);
+	}
+
 	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
 	for (size_t i = 0; i < ARRAY_SIZE(user_pipes); i++) {
 		struct modem_pipe *pipe = modem_pipelink_get_pipe(user_pipes[i].link);
 
 		zassert_true(modem_pipelink_is_connected(user_pipes[i].link),
 			     "user pipe %zu not connected", i);
+		/* Closed again by the driver after its setup */
+		zassert_false(test_backend_pipe_is_open(user_pipes[i].pipe));
 		zassert_ok(modem_pipe_open(pipe, K_SECONDS(2)));
 		zassert_true(test_backend_pipe_is_open(user_pipes[i].pipe));
 		zassert_equal(strlen(cmd),

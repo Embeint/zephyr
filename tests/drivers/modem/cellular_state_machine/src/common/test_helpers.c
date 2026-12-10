@@ -113,6 +113,14 @@ void respond_error(enum test_backend_pipe_id pipe)
 	test_backend_respond(pipe, "ERROR\r");
 }
 
+void answer_user_pipe_setup(void)
+{
+	expect_line(TEST_BACKEND_PIPE_USER3, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
+	ok(TEST_BACKEND_PIPE_USER3);
+	expect_line(TEST_BACKEND_PIPE_USER4, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
+	ok(TEST_BACKEND_PIPE_USER4);
+}
+
 void registered(enum test_backend_pipe_id pipe)
 {
 	test_backend_respond(pipe, "+CEREG: 1,1\r");
@@ -243,6 +251,12 @@ void advance_to(const struct device *dev, enum boot_step target)
 	STOP_AT(MODEM_INFO);
 
 	if (test_backend_has_dlci_setup_script(dev)) {
+		if (target == BOOT_USER_PIPE_SETUP) {
+			expect_line(TEST_BACKEND_PIPE_USER3, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
+			return;
+		}
+		answer_user_pipe_setup();
+
 		expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
 		STOP_AT(DLCI1_SETUP);
 		ok(TEST_BACKEND_PIPE_DLCI1);

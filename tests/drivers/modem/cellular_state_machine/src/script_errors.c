@@ -115,6 +115,7 @@ ZTEST(modem_cellular_script_errors, test_init_recovers)
 
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_INIT_CMD);
 	ok(TEST_BACKEND_PIPE_UART);
+	answer_user_pipe_setup();
 	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
 }
 
@@ -152,6 +153,18 @@ ZTEST(modem_cellular_script_errors, test_dlci_setup)
 	expect_read(TEST_BACKEND_PIPE_DLCI2);
 	zassert_ok(cellular_set_apn(modem, TEST_APN));
 	expect_line(TEST_BACKEND_PIPE_DLCI1, TEST_APN_CMD);
+}
+
+/* User pipe setup failures are not critical, so the remaining pipes and bring-up continue */
+ZTEST(modem_cellular_script_errors, test_user_pipe_setup)
+{
+	modem_restart(modem);
+	advance_to(modem, BOOT_USER_PIPE_SETUP);
+
+	respond_error(TEST_BACKEND_PIPE_USER3);
+	expect_line(TEST_BACKEND_PIPE_USER4, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
+	respond_error(TEST_BACKEND_PIPE_USER4);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_DLCI_SETUP_CMD);
 }
 
 ZTEST(modem_cellular_script_errors, test_apn_retries)

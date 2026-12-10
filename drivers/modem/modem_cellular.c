@@ -90,6 +90,8 @@ static const char *modem_cellular_state_str(enum modem_cellular_state state)
 		return "run init script";
 	case MODEM_CELLULAR_STATE_CONNECT_CMUX:
 		return "connect cmux";
+	case MODEM_CELLULAR_STATE_OPEN_USER_PIPES:
+		return "open user pipes";
 	case MODEM_CELLULAR_STATE_OPEN_DLCI1:
 		return "open dlci1";
 	case MODEM_CELLULAR_STATE_OPEN_DLCI2:
@@ -144,6 +146,10 @@ static const char *modem_cellular_event_str(enum modem_cellular_event event)
 		return "dlci1 opened";
 	case MODEM_CELLULAR_EVENT_DLCI2_OPENED:
 		return "dlci2 opened";
+	case MODEM_CELLULAR_EVENT_USER_PIPE_OPENED:
+		return "user pipe opened";
+	case MODEM_CELLULAR_EVENT_USER_PIPE_CLOSED:
+		return "user pipe closed";
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
 		return "timeout";
 	case MODEM_CELLULAR_EVENT_REGISTERED:
@@ -184,6 +190,7 @@ static bool modem_cellular_apn_change_allowed(enum modem_cellular_state st)
 	case MODEM_CELLULAR_STATE_SET_BAUDRATE:
 	case MODEM_CELLULAR_STATE_RUN_INIT_SCRIPT:
 	case MODEM_CELLULAR_STATE_CONNECT_CMUX:
+	case MODEM_CELLULAR_STATE_OPEN_USER_PIPES:
 	case MODEM_CELLULAR_STATE_OPEN_DLCI1:
 	case MODEM_CELLULAR_STATE_OPEN_DLCI2:
 	case MODEM_CELLULAR_STATE_RUN_BOARD_INIT_SCRIPT:
@@ -197,6 +204,12 @@ static bool modem_cellular_apn_change_allowed(enum modem_cellular_state st)
 static bool modem_cellular_has_network_script(const struct modem_cellular_config *config)
 {
 	return config->vendor->common->scripts.network != NULL;
+}
+
+static bool modem_cellular_has_user_pipe_setup(const struct modem_cellular_config *config)
+{
+	return (config->user_pipes_size > 0) &&
+	       (config->vendor->common->scripts.dlci_setup != NULL);
 }
 
 void modem_cellular_emit_event(struct modem_cellular_data *data,
@@ -406,6 +419,25 @@ static void modem_cellular_dlci2_pipe_handler(struct modem_pipe *pipe,
 	switch (event) {
 	case MODEM_PIPE_EVENT_OPENED:
 		modem_cellular_delegate_event(data, MODEM_CELLULAR_EVENT_DLCI2_OPENED);
+		break;
+
+	default:
+		break;
+	}
+}
+
+static void modem_cellular_user_pipe_handler(struct modem_pipe *pipe, enum modem_pipe_event event,
+					     void *user_data)
+{
+	struct modem_cellular_data *data = (struct modem_cellular_data *)user_data;
+
+	switch (event) {
+	case MODEM_PIPE_EVENT_OPENED:
+		modem_cellular_delegate_event(data, MODEM_CELLULAR_EVENT_USER_PIPE_OPENED);
+		break;
+
+	case MODEM_PIPE_EVENT_CLOSED:
+		modem_cellular_delegate_event(data, MODEM_CELLULAR_EVENT_USER_PIPE_CLOSED);
 		break;
 
 	default:
@@ -1676,6 +1708,7 @@ static void modem_cellular_connect_cmux_failed(struct modem_cellular_data *data)
 static void modem_cellular_connect_cmux_event_handler(struct modem_cellular_data *data,
 						      enum modem_cellular_event evt)
 {
+	const struct modem_cellular_config *config = data->dev->config;
 	int ret;
 
 	switch (evt) {
@@ -1704,6 +1737,10 @@ static void modem_cellular_connect_cmux_event_handler(struct modem_cellular_data
 			modem_cellular_enter_state(data, MODEM_CELLULAR_STATE_INIT_POWER_OFF);
 			break;
 		}
+		if (modem_cellular_has_user_pipe_setup(config)) {
+			modem_cellular_enter_state(data, MODEM_CELLULAR_STATE_OPEN_USER_PIPES);
+			break;
+		}
 		modem_cellular_notify_user_pipes_connected(data);
 		modem_cellular_enter_state(data, MODEM_CELLULAR_STATE_OPEN_DLCI1);
 		break;
@@ -1721,6 +1758,109 @@ static void modem_cellular_connect_cmux_event_handler(struct modem_cellular_data
 		 * the shutdown script. Power off once the connect attempt settles instead.
 		 */
 		data->suspend_pending = true;
+		break;
+
+	default:
+		break;
+	}
+}
+
+static struct modem_pipe *modem_cellular_current_user_pipe(struct modem_cellular_data *data)
+{
+	const struct modem_cellular_config *config = data->dev->config;
+
+	return config->user_pipes[data->user_pipe_index].pipe;
+}
+
+static void modem_cellular_open_user_pipe(struct modem_cellular_data *data)
+{
+	struct modem_pipe *pipe = modem_cellular_current_user_pipe(data);
+	int ret;
+
+	modem_pipe_attach(pipe, modem_cellular_user_pipe_handler, data);
+	ret = modem_pipe_open_async(pipe);
+	if (ret < 0) {
+		LOG_WRN("Failed to open user pipe %u (%d)", data->user_pipe_index, ret);
+		/* Skip this pipe from the event handler */
+		modem_cellular_start_timer(data, K_NO_WAIT);
+	}
+}
+
+/*
+ * Each user pipe is opened, configured with the DLCI setup script and closed
+ * again before the pipelinks report connected, so users open a channel that
+ * has already been set up.
+ */
+static int modem_cellular_on_open_user_pipes_state_enter(struct modem_cellular_data *data)
+{
+	data->user_pipe_index = 0;
+	modem_cellular_open_user_pipe(data);
+	return 0;
+}
+
+static void modem_cellular_open_user_pipes_next(struct modem_cellular_data *data)
+{
+	const struct modem_cellular_config *config = data->dev->config;
+
+	modem_pipe_release(modem_cellular_current_user_pipe(data));
+	data->user_pipe_index++;
+
+	if (data->user_pipe_index < config->user_pipes_size) {
+		modem_cellular_open_user_pipe(data);
+		return;
+	}
+
+	modem_cellular_notify_user_pipes_connected(data);
+	modem_cellular_enter_state(data, MODEM_CELLULAR_STATE_OPEN_DLCI1);
+}
+
+static void modem_cellular_close_user_pipe(struct modem_cellular_data *data)
+{
+	struct modem_pipe *pipe = modem_cellular_current_user_pipe(data);
+	int ret;
+
+	/* Releasing the chat also detaches the pipe, reattach to see it close */
+	modem_chat_release(&data->chat);
+	modem_pipe_attach(pipe, modem_cellular_user_pipe_handler, data);
+	ret = modem_pipe_close_async(pipe);
+	if (ret < 0) {
+		LOG_WRN("Failed to close user pipe %u (%d)", data->user_pipe_index, ret);
+		modem_cellular_open_user_pipes_next(data);
+	}
+}
+
+static void modem_cellular_open_user_pipes_event_handler(struct modem_cellular_data *data,
+							 enum modem_cellular_event evt)
+{
+	const struct modem_cellular_config *config = data->dev->config;
+	int ret;
+
+	switch (evt) {
+	case MODEM_CELLULAR_EVENT_USER_PIPE_OPENED:
+		modem_chat_attach(&data->chat, modem_cellular_current_user_pipe(data));
+		ret = modem_cellular_run_script(data, config->vendor->common->scripts.dlci_setup);
+		if (ret < 0) {
+			LOG_WRN("Failed to set up user pipe %u (%d)", data->user_pipe_index, ret);
+			modem_cellular_close_user_pipe(data);
+		}
+		break;
+
+	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
+	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
+		/* Failure is unlikely to be critical, continue on */
+		modem_cellular_close_user_pipe(data);
+		break;
+
+	case MODEM_CELLULAR_EVENT_USER_PIPE_CLOSED:
+	case MODEM_CELLULAR_EVENT_TIMEOUT:
+		modem_cellular_open_user_pipes_next(data);
+		break;
+
+	case MODEM_CELLULAR_EVENT_SUSPEND:
+		modem_cellular_stop_timer(data);
+		modem_chat_release(&data->chat);
+		modem_pipe_release(modem_cellular_current_user_pipe(data));
+		modem_cellular_enter_state(data, MODEM_CELLULAR_STATE_INIT_POWER_OFF);
 		break;
 
 	default:
@@ -2696,6 +2836,10 @@ static int modem_cellular_on_state_enter(struct modem_cellular_data *data)
 		ret = modem_cellular_on_connect_cmux_state_enter(data);
 		break;
 
+	case MODEM_CELLULAR_STATE_OPEN_USER_PIPES:
+		ret = modem_cellular_on_open_user_pipes_state_enter(data);
+		break;
+
 	case MODEM_CELLULAR_STATE_OPEN_DLCI1:
 		ret = modem_cellular_on_open_dlci1_state_enter(data);
 		break;
@@ -2902,6 +3046,10 @@ static void modem_cellular_event_handler(struct modem_cellular_data *data,
 
 	case MODEM_CELLULAR_STATE_CONNECT_CMUX:
 		modem_cellular_connect_cmux_event_handler(data, evt);
+		break;
+
+	case MODEM_CELLULAR_STATE_OPEN_USER_PIPES:
+		modem_cellular_open_user_pipes_event_handler(data, evt);
 		break;
 
 	case MODEM_CELLULAR_STATE_OPEN_DLCI1:
