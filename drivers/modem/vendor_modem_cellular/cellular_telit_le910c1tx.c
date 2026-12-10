@@ -56,6 +56,10 @@ MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(le910c1tx_simdet_match, "#SIMDET: ", ",", le
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(
 	telit_le910c1tx_init_chat_script_cmds, MODEM_CHAT_SCRIPT_CMD_RESP("ATE0", ok_match),
 	MODEM_CHAT_SCRIPT_CMD_RESP("AT#CFLO=1", ok_match),
+	/* Commands sent immediately after enabling command mode flow control are
+	 * occasionally dropped without a response. Send a sacrificial command.
+	 */
+	MODEM_CHAT_SCRIPT_CMD_RESP_NONE("AT", 100),
 	MODEM_CHAT_SCRIPT_CMD_RESP("AT#STIA=0", ok_match),
 	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#SIMINCFG=0,0", ok_match,
 					le910c1tx_sim_detect_active_low),
