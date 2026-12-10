@@ -1,0 +1,13 @@
+common:
+  tags:
+    - net
+    - sntp
+  depends_on: netif
+  min_ram: 21
+  integration_platforms:
+    - native_sim
+tests:
+  net.lib.sntp: {}
+  net.lib.sntp.uncertainty:
+    extra_configs:
+      - CONFIG_SNTP_UNCERTAINTY=y
