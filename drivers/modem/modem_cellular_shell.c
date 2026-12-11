@@ -81,6 +81,25 @@ static int cmd_modem_cellular_resume(const struct shell *sh, size_t argc, char *
 	return 0;
 }
 
+static int cmd_modem_cellular_network_status(const struct shell *sh, size_t argc, char **argv)
+{
+	const struct device *dev;
+	int ret;
+
+	dev = modem_cellular_shell_get_device(sh, argv[1]);
+	if (dev == NULL) {
+		return -ENODEV;
+	}
+
+	ret = cellular_query_network_status(dev);
+	if (ret < 0) {
+		shell_error(sh, "cellular_query_network_status: %d", ret);
+		return ret;
+	}
+
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(modem_cellular_cmds,
 			       SHELL_CMD_ARG(pause, &dsub_device_name,
 					     SHELL_HELP("Pause periodic chat script", "<device>"),
@@ -88,6 +107,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(modem_cellular_cmds,
 			       SHELL_CMD_ARG(resume, &dsub_device_name,
 					     SHELL_HELP("Resume periodic chat script", "<device>"),
 					     cmd_modem_cellular_resume, 2, 0),
+			       SHELL_CMD_ARG(network_status, &dsub_device_name,
+					     SHELL_HELP("Query the network status", "<device>"),
+					     cmd_modem_cellular_network_status, 2, 0),
 			       SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(modem_cellular, &modem_cellular_cmds,
