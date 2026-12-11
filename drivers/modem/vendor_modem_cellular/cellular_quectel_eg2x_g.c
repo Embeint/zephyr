@@ -14,8 +14,10 @@ static void quectel_eg2x_g_on_qeng(struct modem_chat *chat, char **argv, uint16_
 
 MODEM_CELLULAR_COMMON_CHAT_MATCHES();
 
-MODEM_CHAT_MATCHES_DEFINE(quectel_eg2x_g_unsol, MODEM_CELLULAR_COMMON_UNSOL_MATCHES,
-			  MODEM_CHAT_MATCH("+QENG: ", ",", quectel_eg2x_g_on_qeng));
+MODEM_CHAT_MATCHES_DEFINE(quectel_eg2x_g_unsol, MODEM_CELLULAR_COMMON_UNSOL_MATCHES);
+
+MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(quectel_eg2x_g_qeng_match, "+QENG: ", ",",
+				    quectel_eg2x_g_on_qeng);
 
 /*
  * AT+CMUX <port_speed> is specified in 3GPP TS 27.007 defining values 1..6 (up to 230400);
@@ -97,12 +99,19 @@ MODEM_CHAT_SCRIPT_CMDS_DEFINE(quectel_eg2x_g_periodic_chat_script_cmds,
 			      MODEM_CHAT_SCRIPT_CMD_RESP("AT+CREG?", ok_match),
 			      MODEM_CHAT_SCRIPT_CMD_RESP("AT+CEREG?", ok_match),
 			      MODEM_CHAT_SCRIPT_CMD_RESP("AT+CGREG?", ok_match),
-			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CSQ", csq_match),
-			      MODEM_CHAT_SCRIPT_CMD_RESP("AT+QENG=\"servingcell\"", ok_match));
+			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CSQ", csq_match));
 
 MODEM_CHAT_SCRIPT_DEFINE(quectel_eg2x_g_periodic_chat_script,
 			 quectel_eg2x_g_periodic_chat_script_cmds, abort_matches,
 			 modem_cellular_chat_callback_handler, 4);
+
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(quectel_eg2x_g_network_status_chat_script_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+QENG=\"servingcell\"",
+							      quectel_eg2x_g_qeng_match));
+
+MODEM_CHAT_SCRIPT_DEFINE(quectel_eg2x_g_network_status_chat_script,
+			 quectel_eg2x_g_network_status_chat_script_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 2);
 
 /*
  * Field positions in the LTE serving-cell report:
@@ -166,6 +175,7 @@ static const struct modem_cellular_vendor_config_common quectel_eg2x_g_vendor = 
 		.init = &quectel_eg2x_g_init_chat_script,
 		.dial = &quectel_eg2x_g_dial_chat_script,
 		.periodic = &quectel_eg2x_g_periodic_chat_script,
+		.network_status = &quectel_eg2x_g_network_status_chat_script,
 	},
 	.unsol_matches = {
 		.matches = quectel_eg2x_g_unsol,
