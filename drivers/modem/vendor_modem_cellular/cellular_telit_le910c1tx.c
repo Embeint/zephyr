@@ -54,10 +54,14 @@ static bool le910c1tx_simdet_required(void *user_data);
 static void le910c1tx_on_enaurcs(struct modem_chat *chat, char **argv, uint16_t argc,
 				 void *user_data);
 static bool le910c1tx_enaurcs_unsupported(void *user_data);
+static void le910c1tx_on_rfsts(struct modem_chat *chat, char **argv, uint16_t argc,
+			       void *user_data);
 
 MODEM_CELLULAR_COMMON_CHAT_MATCHES();
 
 MODEM_CHAT_MATCHES_DEFINE(telit_le910c1tx_unsol, MODEM_CELLULAR_COMMON_UNSOL_MATCHES);
+
+MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(le910c1tx_rfsts_match, "#RFSTS: ", ",", le910c1tx_on_rfsts);
 
 MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(le910c1tx_simdet_match, "#SIMDET: ", ",", le910c1tx_on_simdet);
 
@@ -144,6 +148,14 @@ MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_periodic_chat_script,
 			 telit_le910c1tx_periodic_chat_script_cmds, abort_matches,
 			 modem_cellular_chat_callback_handler, 4);
 
+/* AT#RFSTS can go unanswered while AT#GPSACP is executing on a different DLCI */
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_network_status_chat_script_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT#RFSTS", le910c1tx_rfsts_match));
+
+MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_network_status_chat_script,
+			 telit_le910c1tx_network_status_chat_script_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 2);
+
 /* AT command echo is configured per DLCI, and not inherited from the UART */
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_dlci_setup_chat_script_cmds,
 			      MODEM_CHAT_SCRIPT_CMD_RESP("ATE0", ok_match));
@@ -192,6 +204,54 @@ static bool le910c1tx_enaurcs_unsupported(void *user_data)
 		CONTAINER_OF(data, struct le910c1tx_modem_cellular_data, data);
 
 	return !vendor_data->enaurcs_supported;
+}
+
+/*
+ * LTE format of the AT#RFSTS response, argv[0] being the "#RFSTS: " prefix:
+ * #RFSTS: <PLMN>,<EARFCN>,<RSRP>,<RSSI>,<RSRQ>,<TAC>,<TXPWR>,<DRX>,<MM>,<RRC>,<CID>,<IMSI>,
+ *         <NetNameAsc>,<SD>,<ABND>,...
+ */
+enum le910c1tx_rfsts_arg {
+	LE910C1TX_RFSTS_PLMN = 1,
+	LE910C1TX_RFSTS_EARFCN = 2,
+	LE910C1TX_RFSTS_RSRP = 3,
+	LE910C1TX_RFSTS_RSRQ = 5,
+	LE910C1TX_RFSTS_TAC = 6,
+	LE910C1TX_RFSTS_CID = 11,
+	LE910C1TX_RFSTS_ABND = 15,
+	LE910C1TX_RFSTS_ARGC_MIN = 17,
+};
+
+static void le910c1tx_on_rfsts(struct modem_chat *chat, char **argv, uint16_t argc, void *user_data)
+{
+	struct modem_cellular_data *data = (struct modem_cellular_data *)user_data;
+	struct cellular_evt_network_status evt = {
+		.status = data->registration_status_lte,
+		.access_tech = data->access_tech,
+	};
+	const char *plmn;
+
+	if (argc < LE910C1TX_RFSTS_ARGC_MIN) {
+		/* Not the LTE format */
+		return;
+	}
+
+	/* PLMN is quoted, with the MCC and MNC space separated: "505 01" */
+	plmn = argv[LE910C1TX_RFSTS_PLMN];
+	if ((plmn[0] == '"') && (plmn[1] != '"')) {
+		evt.cell.lte.mcc = strtol(plmn + 1, NULL, 10);
+		evt.cell.lte.mnc = strtol(plmn + 5, NULL, 10);
+	}
+	evt.cell.lte.earfcn = strtol(argv[LE910C1TX_RFSTS_EARFCN], NULL, 10);
+	evt.cell.lte.rsrp = strtol(argv[LE910C1TX_RFSTS_RSRP], NULL, 10);
+	evt.cell.lte.rsrq = strtol(argv[LE910C1TX_RFSTS_RSRQ], NULL, 10);
+	evt.cell.lte.tac = strtol(argv[LE910C1TX_RFSTS_TAC], NULL, 16);
+	evt.cell.lte.gci = strtol(argv[LE910C1TX_RFSTS_CID], NULL, 16);
+	evt.cell.lte.band = strtol(argv[LE910C1TX_RFSTS_ABND], NULL, 10);
+	/* Physical cell ID is not reported */
+	evt.cell.lte.phys_cell_id = 0;
+
+	modem_cellular_emit_network_status(data, &evt);
 }
 
 static enum le910c1tx_sim_detect le910c1tx_sim_detect(void *user_data)
@@ -272,6 +332,7 @@ static const struct modem_cellular_vendor_config_common telit_le910c1tx_vendor =
 		.network = &telit_le910c1tx_network_chat_script,
 		.dial = &telit_le910c1tx_dial_chat_script,
 		.periodic = &telit_le910c1tx_periodic_chat_script,
+		.network_status = &telit_le910c1tx_network_status_chat_script,
 		.dlci_setup = &telit_le910c1tx_dlci_setup_chat_script,
 	},
 	.unsol_matches = {
