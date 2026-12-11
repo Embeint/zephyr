@@ -38,8 +38,10 @@ MODEM_CHAT_MATCH_DEFINE(pwd_match, "POWERED DOWN", "", NULL);
 
 MODEM_CHAT_MATCHES_DEFINE(nordic_nrf93m1_unsol, MODEM_CELLULAR_COMMON_UNSOL_MATCHES,
 			  MODEM_CHAT_MATCH("RDY", "", modem_cellular_chat_on_modem_ready),
-			  MODEM_CHAT_MATCH("%BCINFOSC:", ",", nrf93m1_on_bcinfosc),
 			  MODEM_CHAT_MATCH("%FOTA: \"UPDATING\",", ",", nrf93m1_on_fota_updating));
+
+MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(nrf93m1_bcinfosc_match, "%BCINFOSC: ", ",",
+				    nrf93m1_on_bcinfosc);
 
 /* Multi-line response matches - use partial=true for intermediate lines
  * so the script doesn't advance until the final OK is received.
@@ -94,13 +96,21 @@ MODEM_CHAT_SCRIPT_DEFINE(nordic_nrf93m1_shutdown_chat_script,
 			 nordic_nrf93m1_shutdown_chat_script_cmds, abort_matches,
 			 modem_cellular_chat_callback_handler, 10);
 
-/* Basic cell information for only the serving cell */
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(nordic_nrf93m1_periodic_chat_script_cmds,
-			      MODEM_CHAT_SCRIPT_CMD_RESP("AT%BCINFO=0,4,0,1", ok_match));
+			      MODEM_CHAT_SCRIPT_CMD_RESP("AT", ok_match));
 
 MODEM_CHAT_SCRIPT_DEFINE(nordic_nrf93m1_periodic_chat_script,
 			 nordic_nrf93m1_periodic_chat_script_cmds, abort_matches,
-			 modem_cellular_chat_callback_handler, 4);
+			 modem_cellular_chat_callback_handler, 1);
+
+/* Basic cell information for only the serving cell, measured for at most 4 seconds */
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(nordic_nrf93m1_network_status_chat_script_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT%BCINFO=0,4,0,1",
+							      nrf93m1_bcinfosc_match));
+
+MODEM_CHAT_SCRIPT_DEFINE(nordic_nrf93m1_network_status_chat_script,
+			 nordic_nrf93m1_network_status_chat_script_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 6);
 
 static void nrf93m1_on_bcinfosc(struct modem_chat *chat, char **argv, uint16_t argc,
 				void *user_data)
@@ -175,6 +185,7 @@ static const struct modem_cellular_vendor_config_common nrf93m1_vendor = {
 		.network = &nordic_nrf93m1_network_chat_script,
 		.dial = &nordic_nrf93m1_dial_chat_script,
 		.periodic = &nordic_nrf93m1_periodic_chat_script,
+		.network_status = &nordic_nrf93m1_network_status_chat_script,
 		.shutdown = &nordic_nrf93m1_shutdown_chat_script,
 	},
 	.unsol_matches = {
