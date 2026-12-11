@@ -171,15 +171,17 @@ ZTEST(modem_cellular_network_status, test_serving_cell)
 	zassert_equal(status.cell.lte.rsrq, last_event.cell.lte.rsrq);
 }
 
-/* Signal quality alone is not a change, but the status still reports the latest values */
-ZTEST(modem_cellular_network_status, test_signal_change)
+/* Every report raises the event, including unchanged and signal quality only reports */
+ZTEST(modem_cellular_network_status, test_every_report)
 {
 	link_up();
 	zassert_true(report(SERVING_CELL(1234567, -95, -11)), "no network status event");
-	zassert_false(report(SERVING_CELL(1234567, -101, -14)), "event on a signal change");
+	zassert_true(report(SERVING_CELL(1234567, -95, -11)), "no event on an unchanged report");
+	zassert_true(report(SERVING_CELL(1234567, -101, -14)), "no event on a signal change");
 	expect_status(-101, -14, 1234567);
+	zassert_equal(-101, last_event.cell.lte.rsrp);
+	zassert_equal(-14, last_event.cell.lte.rsrq);
 
-	/* A new serving cell is */
 	zassert_true(report(SERVING_CELL(7654321, -101, -14)), "no event on a cell change");
 	expect_status(-101, -14, 7654321);
 }

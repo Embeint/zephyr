@@ -48,10 +48,8 @@ static struct cellular_evt_network_status make_lte(uint32_t gci, int16_t rsrp)
 	return status;
 }
 
-/* modem_cellular_emit_network_status() must raise the event on the first report
- * and on any changed field, but suppress a report identical to the last one.
- */
-ZTEST(cellular_network_status, test_emit_on_change_only)
+/* modem_cellular_emit_network_status() raises the event on every report */
+ZTEST(cellular_network_status, test_emit_every_report)
 {
 	struct modem_cellular_data data;
 	struct cellular_evt_network_status status = make_lte(0x1234567, -95);
@@ -65,18 +63,16 @@ ZTEST(cellular_network_status, test_emit_on_change_only)
 	zassert_equal(data.network_status.cell.lte.gci, 0x1234567);
 
 	modem_cellular_emit_network_status(&data, &status);
-	zassert_equal(emit_count, 1, "identical report must be suppressed");
+	zassert_equal(emit_count, 2, "identical report must emit");
 
-	/* Signal-only change refreshes the cache but is not a status change. */
 	status.cell.lte.rsrp = -100;
 	modem_cellular_emit_network_status(&data, &status);
-	zassert_equal(emit_count, 1, "signal-only change must not emit");
-	zassert_equal(data.network_status.cell.lte.rsrp, -100, "cache must still refresh signal");
+	zassert_equal(emit_count, 3, "signal-only change must emit");
+	zassert_equal(data.network_status.cell.lte.rsrp, -100, "cache must refresh signal");
 
-	/* Cell identity change emits. */
 	status.cell.lte.gci = 0x7654321;
 	modem_cellular_emit_network_status(&data, &status);
-	zassert_equal(emit_count, 2, "cell change must emit");
+	zassert_equal(emit_count, 4, "cell change must emit");
 }
 
 /* cellular_get_network_status() returns -ENODATA until a status has been cached,
