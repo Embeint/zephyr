@@ -62,6 +62,14 @@ MODEM_CHAT_SCRIPT_DEFINE(dial_chat_script, dial_chat_cmds, abort_matches,
 			 modem_cellular_chat_callback_handler, 1);
 
 #if !DT_ALL_INST_HAS_BOOL_STATUS_OKAY(no_periodic_script)
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(periodic_chat_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP(MODEM_CELLULAR_TEST_PERIODIC_CMD,
+							 ok_match));
+MODEM_CHAT_SCRIPT_DEFINE(periodic_chat_script, periodic_chat_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 1);
+#endif
+
+#if DT_ANY_INST_HAS_BOOL_STATUS_OKAY(network_status_script)
 enum {
 	SERVING_CELL_MCC = 1,
 	SERVING_CELL_MNC,
@@ -75,7 +83,7 @@ enum {
 	SERVING_CELL_ARGC,
 };
 
-/* Report the serving cell as vendor drivers do from their periodic scripts */
+/* Report the serving cell as vendor drivers do from their network status scripts */
 static void test_on_serving_cell(struct modem_chat *chat, char **argv, uint16_t argc,
 				 void *user_data)
 {
@@ -105,10 +113,10 @@ static void test_on_serving_cell(struct modem_chat *chat, char **argv, uint16_t 
 MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(serving_cell_match, MODEM_CELLULAR_TEST_SERVING_CELL, ",",
 				    test_on_serving_cell);
 
-MODEM_CHAT_SCRIPT_CMDS_DEFINE(periodic_chat_cmds,
-			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT(MODEM_CELLULAR_TEST_PERIODIC_CMD,
-							      serving_cell_match), );
-MODEM_CHAT_SCRIPT_DEFINE(periodic_chat_script, periodic_chat_cmds, abort_matches,
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(network_status_chat_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT(
+				      MODEM_CELLULAR_TEST_NETWORK_STATUS_CMD, serving_cell_match));
+MODEM_CHAT_SCRIPT_DEFINE(network_status_chat_script, network_status_chat_cmds, abort_matches,
 			 modem_cellular_chat_callback_handler, 1);
 #endif
 
@@ -155,6 +163,9 @@ static const struct uart_emul_device_api test_emul_api;
 					      .dial = &dial_chat_script,                           \
 					      .periodic = TEST_SCRIPT(inst, no_periodic_script,    \
 								      periodic_chat_script),       \
+					      .network_status = COND_CODE_1(                       \
+						      DT_INST_PROP(inst, network_status_script),   \
+						      (&network_status_chat_script), (NULL)),      \
 					      .shutdown = TEST_SCRIPT(inst, no_shutdown_script,    \
 								      shutdown_chat_script),       \
 					      .dlci_setup =                                        \

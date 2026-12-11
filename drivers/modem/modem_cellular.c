@@ -176,6 +176,8 @@ static const char *modem_cellular_event_str(enum modem_cellular_event event)
 		return "modem rebooting";
 	case MODEM_CELLULAR_EVENT_DELAY_STARTUP:
 		return "delay startup";
+	case MODEM_CELLULAR_EVENT_NETWORK_STATUS_QUERY:
+		return "network status query";
 	}
 
 	return "";
@@ -1080,6 +1082,8 @@ static int modem_cellular_on_idle_state_enter(struct modem_cellular_data *data)
 	data->suspend_pending = false;
 	data->cmux_connect_failed = false;
 	data->cmux_bus_opened = false;
+	/* Queries are not kept across power cycles */
+	atomic_clear(&data->network_status_query);
 	modem_cellular_clear_registration_status(data);
 	modem_cellular_notify_user_pipes_disconnected(data);
 	modem_chat_release(&data->chat);
@@ -1824,6 +1828,59 @@ static void modem_cellular_script_success(struct modem_cellular_data *data)
 	data->script_failure_counter = 0;
 }
 
+/*
+ * Run a requested network status query, once no other script is running. Returns true when the
+ * script was started.
+ */
+static bool modem_cellular_run_network_status_query(struct modem_cellular_data *data)
+{
+	const struct modem_cellular_config *config = data->dev->config;
+	const struct modem_chat_script *script = config->vendor->common->scripts.network_status;
+	int ret;
+
+	if ((script == NULL) || !atomic_get(&data->network_status_query)) {
+		return false;
+	}
+	if (modem_chat_is_running(&data->chat)) {
+		/* Run once the current script completes */
+		return false;
+	}
+
+	ret = modem_cellular_run_script(data, script);
+	if (ret < 0) {
+		LOG_WRN("network status script %s", ret == -EBUSY ? "busy" : "failed");
+		return false;
+	}
+	atomic_clear(&data->network_status_query);
+	return true;
+}
+
+/*
+ * Consume a result of the network status script, which is neither a script failure nor a comms
+ * check. Returns false for any other event.
+ */
+static bool modem_cellular_handle_network_status_result(struct modem_cellular_data *data,
+							enum modem_cellular_event evt)
+{
+	const struct modem_cellular_config *config = data->dev->config;
+	const struct modem_chat_script *script = config->vendor->common->scripts.network_status;
+
+	if ((evt != MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS) &&
+	    (evt != MODEM_CELLULAR_EVENT_SCRIPT_FAILED)) {
+		return false;
+	}
+	if ((script == NULL) || (data->event_ptr != script)) {
+		return false;
+	}
+
+	if (evt == MODEM_CELLULAR_EVENT_SCRIPT_FAILED) {
+		LOG_WRN("network status script failed");
+	}
+	/* A query requested while this one ran */
+	modem_cellular_run_network_status_query(data);
+	return true;
+}
+
 static bool modem_cellular_is_script_retry_exceeded(struct modem_cellular_data *data)
 {
 	if (data->script_failure_counter >= CONFIG_MODEM_CELLULAR_MAX_SCRIPT_FAILURES) {
@@ -1980,6 +2037,10 @@ static void modem_cellular_await_dial_event_handler(struct modem_cellular_data *
 	const struct modem_cellular_config *config = data->dev->config;
 	int ret;
 
+	if (modem_cellular_handle_network_status_result(data, evt)) {
+		return;
+	}
+
 	switch (evt) {
 	case MODEM_CELLULAR_EVENT_DIAL:
 		modem_cellular_enter_state(data, MODEM_CELLULAR_STATE_RUN_DIAL_SCRIPT);
@@ -1988,6 +2049,7 @@ static void modem_cellular_await_dial_event_handler(struct modem_cellular_data *
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 		modem_cellular_script_success(data);
 		modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
+		modem_cellular_run_network_status_query(data);
 		break;
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
@@ -1997,6 +2059,7 @@ static void modem_cellular_await_dial_event_handler(struct modem_cellular_data *
 			modem_cellular_delegate_event(data, MODEM_CELLULAR_EVENT_RESUME);
 		} else {
 			modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
+			modem_cellular_run_network_status_query(data);
 		}
 		break;
 
@@ -2014,6 +2077,10 @@ static void modem_cellular_await_dial_event_handler(struct modem_cellular_data *
 				ret == -EBUSY ? "busy" : "failed");
 			modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
 		}
+		break;
+
+	case MODEM_CELLULAR_EVENT_NETWORK_STATUS_QUERY:
+		modem_cellular_run_network_status_query(data);
 		break;
 
 	case MODEM_CELLULAR_EVENT_PERIODIC_KICK:
@@ -2143,10 +2210,15 @@ static void modem_cellular_await_registered_event_handler(struct modem_cellular_
 	const struct modem_cellular_config *config = data->dev->config;
 	int ret;
 
+	if (modem_cellular_handle_network_status_result(data, evt)) {
+		return;
+	}
+
 	switch (evt) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 		modem_cellular_script_success(data);
 		modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
+		modem_cellular_run_network_status_query(data);
 		break;
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
@@ -2156,6 +2228,7 @@ static void modem_cellular_await_registered_event_handler(struct modem_cellular_
 			modem_cellular_delegate_event(data, MODEM_CELLULAR_EVENT_RESUME);
 		} else {
 			modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
+			modem_cellular_run_network_status_query(data);
 		}
 		break;
 
@@ -2173,6 +2246,10 @@ static void modem_cellular_await_registered_event_handler(struct modem_cellular_
 				ret == -EBUSY ? "busy" : "failed");
 			modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
 		}
+		break;
+
+	case MODEM_CELLULAR_EVENT_NETWORK_STATUS_QUERY:
+		modem_cellular_run_network_status_query(data);
 		break;
 
 	case MODEM_CELLULAR_EVENT_PERIODIC_KICK:
@@ -2229,6 +2306,8 @@ static int modem_cellular_on_registered_state_enter(struct modem_cellular_data *
 
 	net_if_dormant_off(modem_ppp_get_iface(config->ppp));
 	modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
+	/* A query requested before registration */
+	modem_cellular_run_network_status_query(data);
 	return 0;
 }
 
@@ -2239,10 +2318,15 @@ static void modem_cellular_registered_event_handler(struct modem_cellular_data *
 	struct cellular_evt_modem_comms_check_result result;
 	int ret;
 
+	if (modem_cellular_handle_network_status_result(data, evt)) {
+		return;
+	}
+
 	switch (evt) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 		modem_cellular_script_success(data);
 		modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
+		modem_cellular_run_network_status_query(data);
 		result.success = true;
 		modem_cellular_emit_event(data, CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT, &result);
 		break;
@@ -2257,6 +2341,7 @@ static void modem_cellular_registered_event_handler(struct modem_cellular_data *
 			LOG_WRN("Maximum script failures reached, restarting modem");
 		} else {
 			modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
+			modem_cellular_run_network_status_query(data);
 		}
 		result.success = false;
 		modem_cellular_emit_event(data, CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT, &result);
@@ -2276,6 +2361,10 @@ static void modem_cellular_registered_event_handler(struct modem_cellular_data *
 				ret == -EBUSY ? "busy" : "failed");
 			modem_cellular_start_timer(data, MODEM_CELLULAR_PERIODIC_SCRIPT_TIMEOUT);
 		}
+		break;
+
+	case MODEM_CELLULAR_EVENT_NETWORK_STATUS_QUERY:
+		modem_cellular_run_network_status_query(data);
 		break;
 
 	case MODEM_CELLULAR_EVENT_PERIODIC_KICK:
@@ -3100,6 +3189,23 @@ static int modem_cellular_get_network_status(const struct device *dev,
 	return ret;
 }
 
+static int modem_cellular_query_network_status(const struct device *dev)
+{
+	const struct modem_cellular_config *config = dev->config;
+	struct modem_cellular_data *data = dev->data;
+
+	if (config->vendor->common->scripts.network_status == NULL) {
+		return -ENOSYS;
+	}
+
+	if (!atomic_cas(&data->network_status_query, 0, 1)) {
+		return -EALREADY;
+	}
+
+	modem_cellular_delegate_event(data, MODEM_CELLULAR_EVENT_NETWORK_STATUS_QUERY);
+	return 0;
+}
+
 static int modem_cellular_set_apn(const struct device *dev, const char *apn)
 {
 	struct modem_cellular_data *data = dev->data;
@@ -3205,6 +3311,7 @@ DEVICE_API(cellular, modem_cellular_api) = {
 	.get_modem_info = modem_cellular_get_modem_info,
 	.get_registration_status = modem_cellular_get_registration_status,
 	.get_network_status = modem_cellular_get_network_status,
+	.query_network_status = modem_cellular_query_network_status,
 	.set_apn = modem_cellular_set_apn,
 	.set_callback = modem_cellular_set_callback,
 	IF_ENABLED(CONFIG_MODEM_CELLULAR_STATS, (.get_stats = modem_cellular_get_stats,))
@@ -3373,8 +3480,9 @@ void modem_cellular_ztest_halt(const struct device *dev)
 	k_work_cancel_sync(&data->event_dispatch_work, &sync);
 	k_work_cancel_delayable_sync(&data->timeout_work, &sync);
 
-	/* Halting bypasses the idle state, which normally forgets the registration */
+	/* Halting bypasses the idle state, which normally forgets the registration and queries */
 	modem_cellular_clear_registration_status(data);
+	atomic_clear(&data->network_status_query);
 	net_if_dormant_on(modem_ppp_get_iface(config->ppp));
 
 	/* Return to the state modem_cellular_init() expects on a fresh boot */

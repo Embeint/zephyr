@@ -106,6 +106,7 @@ enum modem_cellular_event {
 	MODEM_CELLULAR_EVENT_HANGUP,
 	MODEM_CELLULAR_EVENT_MODEM_REBOOTING,
 	MODEM_CELLULAR_EVENT_DELAY_STARTUP,
+	MODEM_CELLULAR_EVENT_NETWORK_STATUS_QUERY,
 } __packed;
 
 struct modem_cellular_event_cb {
@@ -215,6 +216,8 @@ struct modem_cellular_data {
 
 	/** Set when the periodic chat script is paused. */
 	atomic_t periodic_paused;
+	/** Set while a network status query is pending; cleared when its script starts. */
+	atomic_t network_status_query;
 	/** Set when a TIMEOUT is swallowed while paused; cleared on KICK. */
 	bool periodic_timeout_skipped;
 	/** Set when the power-on pulse was skipped because the status GPIO reported
@@ -272,6 +275,16 @@ struct modem_cellular_config_scripts {
 	const struct modem_chat_script *dial;
 	/** Optional script that periodically polls modem state while registered. */
 	const struct modem_chat_script *periodic;
+	/**
+	 * Optional script that queries the serving cell, reported through
+	 * modem_cellular_emit_network_status().
+	 *
+	 * Only run on request, see cellular_query_network_status(). Its result is neither
+	 * counted as a script failure nor reported as a
+	 * @ref CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT, as vendor commands for the serving cell
+	 * can fail or go unanswered while the modem is otherwise responsive.
+	 */
+	const struct modem_chat_script *network_status;
 	/** Optional script that prepares the modem for power-off. */
 	const struct modem_chat_script *shutdown;
 	/**

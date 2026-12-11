@@ -20,6 +20,10 @@ properties:
     type: boolean
     description: Omit the optional periodic status script
 
+  network-status-script:
+    type: boolean
+    description: Report the serving cell from a network status script after the periodic script
+
   no-shutdown-script:
     type: boolean
     description: Omit the optional modem shutdown script
