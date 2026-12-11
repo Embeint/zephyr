@@ -5,6 +5,7 @@
  */
 
 #include <zephyr/drivers/modem/modem_cellular.h>
+#include <zephyr/modem/pipelink.h>
 
 #include <stdlib.h>
 
@@ -34,6 +35,10 @@ struct le910c1tx_modem_cellular_data {
 
 	/** Current AT#SIMDET mode reported by the modem */
 	int simdet_mode;
+	/** Modem firmware supports AT#ENAURCS */
+	bool enaurcs_supported;
+	/** Setup script run by the users of the user pipes */
+	struct modem_chat_script user_pipe_setup_script;
 };
 BUILD_ASSERT(offsetof(struct le910c1tx_modem_cellular_data, data) == 0,
 	     "Common data must be at start of struct");
@@ -46,12 +51,22 @@ static bool le910c1tx_sim_detect_configured(void *user_data);
 static bool le910c1tx_simdet_pin_required(void *user_data);
 static bool le910c1tx_simdet_force_present_required(void *user_data);
 static bool le910c1tx_simdet_required(void *user_data);
+static void le910c1tx_on_enaurcs(struct modem_chat *chat, char **argv, uint16_t argc,
+				 void *user_data);
+static bool le910c1tx_enaurcs_unsupported(void *user_data);
 
 MODEM_CELLULAR_COMMON_CHAT_MATCHES();
 
 MODEM_CHAT_MATCHES_DEFINE(telit_le910c1tx_unsol, MODEM_CELLULAR_COMMON_UNSOL_MATCHES);
 
 MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(le910c1tx_simdet_match, "#SIMDET: ", ",", le910c1tx_on_simdet);
+
+/* Firmware without AT#ENAURCS responds with an error */
+MODEM_CHAT_MATCHES_DEFINE(le910c1tx_enaurcs_match,
+			  MODEM_CHAT_MATCH_INITIALIZER("#ENAURCS: ", "", le910c1tx_on_enaurcs,
+						       false, true),
+			  MODEM_CHAT_MATCH("OK", "", NULL), MODEM_CHAT_MATCH("ERROR", "", NULL),
+			  MODEM_CHAT_MATCH("+CME ERROR: ", "", NULL));
 
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(
 	telit_le910c1tx_init_chat_script_cmds, MODEM_CHAT_SCRIPT_CMD_RESP("ATE0", ok_match),
@@ -76,6 +91,11 @@ MODEM_CHAT_SCRIPT_CMDS_DEFINE(
 	MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CIMI", cimi_match),
 	MODEM_CHAT_SCRIPT_CMD_RESP("AT+CFUN=4", ok_match),
 	MODEM_CHAT_SCRIPT_CMD_RESP("AT+CMEE=1", ok_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT#ENAURCS?", le910c1tx_enaurcs_match),
+	/* Without AT#ENAURCS, limit URCs to DLCI1 so they don't fill the user pipes.
+	 * AT#NOPT must not be combined with AT#ENAURCS.
+	 */
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#NOPT=5", ok_match, le910c1tx_enaurcs_unsupported),
 	MODEM_CHAT_SCRIPT_CMD_RESP("AT+CGREG=2", ok_match),
 	MODEM_CHAT_SCRIPT_CMD_RESP("AT+CEREG=2", ok_match),
 	MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CGSN", imei_match),
@@ -131,6 +151,48 @@ MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_dlci_setup_chat_script_cmds,
 MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_dlci_setup_chat_script,
 			 telit_le910c1tx_dlci_setup_chat_script_cmds, abort_matches,
 			 modem_cellular_chat_callback_handler, 1);
+
+/* URCs are enabled per DLC connection, and re-enabled when the user pipe is reopened.
+ * The driver relies on URCs on DLCI1, so they are only disabled on the user pipes.
+ */
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_user_pipe_setup_chat_script_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP("ATE0", ok_match),
+			      MODEM_CHAT_SCRIPT_CMD_RESP("AT#ENAURCS=0", ok_match));
+
+/* Run by the users of the user pipes, the callback and user data are set at runtime */
+MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_user_pipe_setup_chat_script,
+			 telit_le910c1tx_user_pipe_setup_chat_script_cmds, abort_matches, NULL, 1);
+
+static void le910c1tx_on_enaurcs(struct modem_chat *chat, char **argv, uint16_t argc,
+				 void *user_data)
+{
+	struct modem_cellular_data *data = (struct modem_cellular_data *)user_data;
+	struct le910c1tx_modem_cellular_data *vendor_data =
+		CONTAINER_OF(data, struct le910c1tx_modem_cellular_data, data);
+	const struct modem_cellular_config *config = data->dev->config;
+
+	if (vendor_data->enaurcs_supported) {
+		return;
+	}
+	vendor_data->enaurcs_supported = true;
+
+	/* Replace the default setup of the user pipes with one that also disables URCs */
+	vendor_data->user_pipe_setup_script = telit_le910c1tx_user_pipe_setup_chat_script;
+	modem_chat_script_set_user_data(&vendor_data->user_pipe_setup_script, data);
+	for (uint8_t i = 0; i < config->user_pipes_size; i++) {
+		modem_pipelink_set_setup_script(config->user_pipes[i].pipelink,
+						&vendor_data->user_pipe_setup_script);
+	}
+}
+
+static bool le910c1tx_enaurcs_unsupported(void *user_data)
+{
+	struct modem_cellular_data *data = (struct modem_cellular_data *)user_data;
+	struct le910c1tx_modem_cellular_data *vendor_data =
+		CONTAINER_OF(data, struct le910c1tx_modem_cellular_data, data);
+
+	return !vendor_data->enaurcs_supported;
+}
 
 static enum le910c1tx_sim_detect le910c1tx_sim_detect(void *user_data)
 {
