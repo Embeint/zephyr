@@ -8,10 +8,12 @@
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/cellular.h>
+#include <zephyr/drivers/modem/modem_cellular.h>
 #include <modem_cellular_test.h>
 #include <zephyr/ztest.h>
 
-static const struct device *const modem = DEVICE_DT_GET(DT_ALIAS(modem));
+static const struct device *const modem = DEVICE_DT_GET(DT_NODELABEL(modem_network_status));
+static const struct device *const modem_no_status = DEVICE_DT_GET(DT_ALIAS(modem));
 
 /* Serving cell report fields, see MODEM_CELLULAR_TEST_SERVING_CELL */
 #define SERVING_CELL(gci, rsrp, rsrq)                                                              \
@@ -20,11 +22,12 @@ static const struct device *const modem = DEVICE_DT_GET(DT_ALIAS(modem));
 struct test_event {
 	enum cellular_event event;
 	struct cellular_evt_network_status network;
+	bool comms_success;
 };
 
 K_MSGQ_DEFINE(network_events, sizeof(struct test_event), 16, 4);
 
-/* Status carried by the last network status event periodic() saw */
+/* Status carried by the last network status event answer() saw */
 static struct cellular_evt_network_status last_event;
 
 static void event_handler(const struct device *dev, enum cellular_event event, const void *payload,
@@ -37,6 +40,9 @@ static void event_handler(const struct device *dev, enum cellular_event event, c
 
 	if (event == CELLULAR_EVENT_NETWORK_STATUS_CHANGED) {
 		evt.network = *(const struct cellular_evt_network_status *)payload;
+	} else if (event == CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT) {
+		evt.comms_success =
+			((const struct cellular_evt_modem_comms_check_result *)payload)->success;
 	}
 	(void)k_msgq_put(&network_events, &evt, K_NO_WAIT);
 }
@@ -51,9 +57,14 @@ static struct test_event expect_event(enum cellular_event event)
 	return evt;
 }
 
-/* Boot to link up, registered on E-UTRAN, listening for network status events */
+/*
+ * Boot to link up, registered on E-UTRAN, listening for network status events. The periodic
+ * script is paused so only queries use DLCI1, and the first query is sent.
+ */
 static void link_up(void)
 {
+	struct test_event evt;
+
 	modem_restart(modem);
 	advance_to(modem, BOOT_LINK_UP);
 
@@ -67,32 +78,51 @@ static void link_up(void)
 						 CELLULAR_EVENT_REGISTRATION_STATUS_CHANGED |
 						 CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT,
 					 event_handler, NULL));
+
+	/* The periodic script does not query the network status */
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_PERIODIC_CMD);
+	zassert_ok(cellular_modem_pause_periodic_script(modem));
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	evt = expect_event(CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT);
+	zassert_true(evt.comms_success, "comms check failed");
+
+	zassert_ok(cellular_query_network_status(modem));
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_NETWORK_STATUS_CMD);
 }
 
 /*
- * Answer the next periodic script, optionally with @p report, and return whether that raised a
- * network status event. The comms check result follows any event the report raised.
+ * Answer the network status command already sent with @p report and @p result, each omitted when
+ * NULL, then query again. Returns whether the answer raised a network status event, once the next
+ * network status command shows the answer was handled.
  */
-static bool periodic(const char *report)
+static bool answer(const char *report, const char *result)
 {
 	struct test_event evt;
-	bool changed = false;
 
-	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_PERIODIC_CMD);
 	if (report != NULL) {
 		test_backend_respond(TEST_BACKEND_PIPE_DLCI1, report);
 	}
-	ok(TEST_BACKEND_PIPE_DLCI1);
-
-	zassert_ok(k_msgq_get(&network_events, &evt, K_SECONDS(2)), "no event");
-	if (evt.event == CELLULAR_EVENT_NETWORK_STATUS_CHANGED) {
-		changed = true;
-		last_event = evt.network;
-		evt = expect_event(CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT);
+	if (result != NULL) {
+		test_backend_respond(TEST_BACKEND_PIPE_DLCI1, result);
 	}
-	zassert_equal(CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT, evt.event, "got event 0x%x",
+	zassert_ok(cellular_query_network_status(modem));
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_NETWORK_STATUS_CMD);
+
+	/* Results of the network status script are not comms checks */
+	if (k_msgq_get(&network_events, &evt, K_NO_WAIT) != 0) {
+		return false;
+	}
+	zassert_equal(CELLULAR_EVENT_NETWORK_STATUS_CHANGED, evt.event, "got event 0x%x",
 		      evt.event);
-	return changed;
+	zassert_equal(0, k_msgq_num_used_get(&network_events), "more than one event");
+	last_event = evt.network;
+	return true;
+}
+
+/* Answer the network status command with a serving cell report */
+static bool report(const char *serving_cell)
+{
+	return answer(serving_cell, "OK\r");
 }
 
 static void expect_status(int16_t rsrp, int8_t rsrq, uint32_t gci)
@@ -120,7 +150,7 @@ ZTEST(modem_cellular_network_status, test_no_data_until_reported)
 
 	link_up();
 	zassert_equal(-ENODATA, cellular_get_network_status(modem, &status));
-	zassert_false(periodic(NULL), "status reported without a serving cell");
+	zassert_false(answer(NULL, "OK\r"), "status reported without a serving cell");
 	zassert_equal(-ENODATA, cellular_get_network_status(modem, &status));
 }
 
@@ -129,7 +159,7 @@ ZTEST(modem_cellular_network_status, test_serving_cell)
 	struct cellular_evt_network_status status;
 
 	link_up();
-	zassert_true(periodic(SERVING_CELL(1234567, -95, -11)), "no network status event");
+	zassert_true(report(SERVING_CELL(1234567, -95, -11)), "no network status event");
 	expect_status(-95, -11, 1234567);
 
 	/* The event carries the same status */
@@ -145,12 +175,12 @@ ZTEST(modem_cellular_network_status, test_serving_cell)
 ZTEST(modem_cellular_network_status, test_signal_change)
 {
 	link_up();
-	zassert_true(periodic(SERVING_CELL(1234567, -95, -11)), "no network status event");
-	zassert_false(periodic(SERVING_CELL(1234567, -101, -14)), "event on a signal change");
+	zassert_true(report(SERVING_CELL(1234567, -95, -11)), "no network status event");
+	zassert_false(report(SERVING_CELL(1234567, -101, -14)), "event on a signal change");
 	expect_status(-101, -14, 1234567);
 
 	/* A new serving cell is */
-	zassert_true(periodic(SERVING_CELL(7654321, -101, -14)), "no event on a cell change");
+	zassert_true(report(SERVING_CELL(7654321, -101, -14)), "no event on a cell change");
 	expect_status(-101, -14, 7654321);
 }
 
@@ -160,7 +190,7 @@ ZTEST(modem_cellular_network_status, test_registration_change)
 	struct cellular_evt_network_status status;
 
 	link_up();
-	zassert_true(periodic(SERVING_CELL(1234567, -95, -11)), "no network status event");
+	zassert_true(report(SERVING_CELL(1234567, -95, -11)), "no network status event");
 
 	/* The same status again keeps it */
 	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CEREG: 1\r");
@@ -182,7 +212,7 @@ ZTEST(modem_cellular_network_status, test_deregistration)
 	struct test_event evt;
 
 	link_up();
-	zassert_true(periodic(SERVING_CELL(1234567, -95, -11)), "no network status event");
+	zassert_true(report(SERVING_CELL(1234567, -95, -11)), "no network status event");
 
 	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CEREG: 0\r");
 	evt = expect_event(CELLULAR_EVENT_NETWORK_STATUS_CHANGED);
@@ -197,9 +227,64 @@ ZTEST(modem_cellular_network_status, test_deregistration)
 	zassert_equal(0, status.cell.lte.gci, "serving cell kept");
 }
 
+/* Network status script failures are not comms check failures, and do not restart the modem */
+ZTEST(modem_cellular_network_status, test_script_failure)
+{
+	struct cellular_evt_network_status status;
+
+	link_up();
+	for (int i = 0; i <= CONFIG_MODEM_CELLULAR_MAX_SCRIPT_FAILURES; i++) {
+		zassert_false(answer(NULL, "ERROR\r"), "status reported on an error");
+	}
+
+	/* Unanswered, the script times out */
+	zassert_false(answer(NULL, NULL), "status reported on a timeout");
+	expect_state(modem, TEST_BACKEND_STATE_LINK_UP);
+	zassert_equal(-ENODATA, cellular_get_network_status(modem, &status));
+
+	zassert_true(report(SERVING_CELL(1234567, -95, -11)), "no network status event");
+	expect_status(-95, -11, 1234567);
+}
+
+/* Queries are not repeated, and one requested while another runs follows it */
+ZTEST(modem_cellular_network_status, test_query_pending)
+{
+	link_up();
+	zassert_ok(cellular_query_network_status(modem));
+	zassert_equal(-EALREADY, cellular_query_network_status(modem));
+	ok(TEST_BACKEND_PIPE_DLCI1);
+
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_NETWORK_STATUS_CMD);
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	expect_no_line(K_MSEC(2 * CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS));
+}
+
+/* A query requested while the periodic script runs follows it */
+ZTEST(modem_cellular_network_status, test_query_during_periodic)
+{
+	link_up();
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	zassert_ok(cellular_modem_resume_periodic_script(modem));
+
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_PERIODIC_CMD);
+	zassert_ok(cellular_query_network_status(modem));
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	expect_event(CELLULAR_EVENT_MODEM_COMMS_CHECK_RESULT);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_NETWORK_STATUS_CMD);
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_PERIODIC_CMD);
+}
+
+ZTEST(modem_cellular_network_status, test_no_network_status_script)
+{
+	zassert_equal(-ENOSYS, cellular_query_network_status(modem_no_status));
+}
+
 static void network_status_after(void *fixture)
 {
 	(void)cellular_set_callback(modem, 0, NULL, NULL);
+	/* The pause outlives the modem state */
+	(void)cellular_modem_resume_periodic_script(modem);
 	modem_test_after(fixture);
 }
 

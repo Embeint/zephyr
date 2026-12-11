@@ -289,6 +289,20 @@
 		};
 	};
 
+	modem_uart_network_status: uart-emul-network-status {
+		compatible = "zephyr,uart-emul";
+		current-speed = <115200>;
+		rx-fifo-size = <4096>;
+		tx-fifo-size = <4096>;
+		status = "okay";
+
+		modem_network_status: modem {
+			compatible = "zephyr,modem-cellular-test";
+			network-status-script;
+			status = "okay";
+		};
+	};
+
 	aliases {
 		modem = &modem;
 	};

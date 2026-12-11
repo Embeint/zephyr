@@ -307,6 +307,9 @@ typedef int (*cellular_api_get_registration_status)(const struct device *dev,
 typedef int (*cellular_api_get_network_status)(const struct device *dev,
 					       struct cellular_evt_network_status *status);
 
+/** API for querying the network (serving cell) status */
+typedef int (*cellular_api_query_network_status)(const struct device *dev);
+
 /** API for programming APN */
 typedef int (*cellular_api_set_apn)(const struct device *dev, const char *apn);
 
@@ -333,6 +336,8 @@ __subsystem struct cellular_driver_api {
 	cellular_api_get_registration_status get_registration_status;
 	/** @driver_ops_optional @copybrief cellular_get_network_status */
 	cellular_api_get_network_status get_network_status;
+	/** @driver_ops_optional @copybrief cellular_query_network_status */
+	cellular_api_query_network_status query_network_status;
 	/** @driver_ops_optional @copybrief cellular_set_apn */
 	cellular_api_set_apn set_apn;
 	/** @driver_ops_optional @copybrief cellular_set_callback */
@@ -475,7 +480,7 @@ static inline int cellular_get_registration_status(const struct device *dev,
  *
  * @details Returns the most recent network status the driver has observed,
  * as delivered by @ref CELLULAR_EVENT_NETWORK_STATUS_CHANGED. It does not
- * trigger a fresh query.
+ * trigger a fresh query, see cellular_query_network_status().
  *
  * @param dev Cellular network device instance
  * @param status Destination for the network status snapshot
@@ -495,6 +500,35 @@ static inline int cellular_get_network_status(const struct device *dev,
 	}
 
 	return api->get_network_status(dev, status);
+}
+
+/**
+ * @brief Query the network (serving cell) status
+ *
+ * @details Requests the device to query the serving cell. The query runs
+ * asynchronously, while the device is registering or registered. A query
+ * requested before then waits for the device to be registering, and is dropped
+ * if the device powers off first.
+ *
+ * The result is available from cellular_get_network_status(). It is also
+ * reported through @ref CELLULAR_EVENT_NETWORK_STATUS_CHANGED, unless it only
+ * differs from the previous result in signal quality.
+ *
+ * @param dev Cellular network device instance
+ *
+ * @retval 0 Query requested.
+ * @retval -ENOSYS API is not supported by cellular network device.
+ * @retval -EALREADY A query is already pending.
+ */
+static inline int cellular_query_network_status(const struct device *dev)
+{
+	const struct cellular_driver_api *api = DEVICE_API_GET(cellular, dev);
+
+	if (api->query_network_status == NULL) {
+		return -ENOSYS;
+	}
+
+	return api->query_network_status(dev);
 }
 
 /**

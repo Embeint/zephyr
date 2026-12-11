@@ -19,8 +19,14 @@ extern "C" {
 #define MODEM_CELLULAR_TEST_SHUTDOWN_CMD     "AT+ZEPHYRTEST=SHUTDOWN"
 #define MODEM_CELLULAR_TEST_DLCI_SETUP_CMD   "AT+ZEPHYRTEST=DLCI_SETUP"
 
+/* Sent after each successful MODEM_CELLULAR_TEST_PERIODIC_CMD by instances with the
+ * network-status-script property
+ */
+#define MODEM_CELLULAR_TEST_NETWORK_STATUS_CMD "AT+ZEPHYRTEST=NETWORK_STATUS"
+
 /*
- * Optional serving cell report in answer to MODEM_CELLULAR_TEST_PERIODIC_CMD, all fields decimal:
+ * Optional serving cell report in answer to MODEM_CELLULAR_TEST_NETWORK_STATUS_CMD, all fields
+ * decimal:
  * +ZEPHYRTESTSC: <mcc>,<mnc>,<gci>,<tac>,<earfcn>,<band>,<phys_cell_id>,<rsrp>,<rsrq>
  * The registration status and access technology are those last reported by +CEREG.
  */
