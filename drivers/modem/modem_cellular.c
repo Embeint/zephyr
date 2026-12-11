@@ -217,56 +217,18 @@ void modem_cellular_emit_event(struct modem_cellular_data *data,
 	}
 }
 
-/*
- * Compares the fields that constitute a network-status change. Signal quality
- * (rsrp/rsrq) is deliberately excluded: it fluctuates on nearly every poll and
- * would otherwise re-fire the event continuously.
- */
-static bool modem_cellular_network_status_equal(const struct cellular_evt_network_status *a,
-						const struct cellular_evt_network_status *b)
-{
-	if (a->status != b->status || a->access_tech != b->access_tech) {
-		return false;
-	}
-
-	/* Cell identity */
-	if (a->cell.lte.mcc != b->cell.lte.mcc || a->cell.lte.mnc != b->cell.lte.mnc ||
-	    a->cell.lte.tac != b->cell.lte.tac || a->cell.lte.gci != b->cell.lte.gci) {
-		return false;
-	}
-
-	/* Radio channel */
-	if (a->cell.lte.earfcn != b->cell.lte.earfcn || a->cell.lte.band != b->cell.lte.band ||
-	    a->cell.lte.phys_cell_id != b->cell.lte.phys_cell_id) {
-		return false;
-	}
-
-	return true;
-}
-
 void modem_cellular_emit_network_status(struct modem_cellular_data *data,
 					const struct cellular_evt_network_status *status)
 {
-	bool changed;
-
 	/* api_lock serialises the cache against get_network_status(); emitters run
-	 * on the modem work queue and must not already hold it. The cache always
-	 * takes the latest value (so the getter reports current signal), but the
-	 * change test ignores signal quality.
+	 * on the modem work queue and must not already hold it.
 	 */
 	k_mutex_lock(&data->api_lock, K_FOREVER);
-	changed = !data->network_status_valid ||
-		  !modem_cellular_network_status_equal(&data->network_status, status);
 	data->network_status = *status;
 	data->network_status_valid = true;
 	k_mutex_unlock(&data->api_lock);
 
-	/* Emit outside the lock, and only on a real change so periodic pollers do
-	 * not re-fire the event every cycle.
-	 */
-	if (changed) {
-		modem_cellular_emit_event(data, CELLULAR_EVENT_NETWORK_STATUS_CHANGED, status);
-	}
+	modem_cellular_emit_event(data, CELLULAR_EVENT_NETWORK_STATUS_CHANGED, status);
 }
 
 static void modem_cellular_invalidate_network_status(struct modem_cellular_data *data)

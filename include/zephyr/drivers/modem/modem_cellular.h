@@ -445,8 +445,7 @@ void modem_cellular_emit_event(struct modem_cellular_data *data, enum cellular_e
 
 /*
  * Store the latest serving-cell status and emit CELLULAR_EVENT_NETWORK_STATUS_CHANGED
- * only when it changed, ignoring signal quality (rsrp/rsrq) so periodic polls do not
- * re-fire the event on signal fluctuation.
+ * with it.
  */
 void modem_cellular_emit_network_status(struct modem_cellular_data *data,
 					const struct cellular_evt_network_status *status);

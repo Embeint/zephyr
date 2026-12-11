@@ -510,9 +510,8 @@ static inline int cellular_get_network_status(const struct device *dev,
  * requested before then waits for the device to be registering, and is dropped
  * if the device powers off first.
  *
- * The result is available from cellular_get_network_status(). It is also
- * reported through @ref CELLULAR_EVENT_NETWORK_STATUS_CHANGED, unless it only
- * differs from the previous result in signal quality.
+ * The result is reported through @ref CELLULAR_EVENT_NETWORK_STATUS_CHANGED and
+ * is available from cellular_get_network_status().
  *
  * @param dev Cellular network device instance
  *
