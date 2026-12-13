@@ -383,10 +383,54 @@ err_free:
 static int hwsim_supp_deauthenticate(void *if_priv, const char *addr,
 				     unsigned short reason_code)
 {
-	ARG_UNUSED(if_priv);
+	struct hwsim_radio *radio = (struct hwsim_radio *)if_priv;
+
 	ARG_UNUSED(addr);
 	ARG_UNUSED(reason_code);
+
+	if (radio != NULL) {
+		radio->associated = false;
+		memset(radio->ap_bssid, 0, sizeof(radio->ap_bssid));
+	}
 	return 0;
+}
+
+/*
+ * Report a deauthentication from the AP to every STA associated with it, as
+ * hostapd does over the air when the BSS is stopped. Without this a STA would
+ * never learn that its AP has gone, as the medium carries no beacons.
+ */
+static void hwsim_deauth_associated_stas(struct hwsim_radio *ap_radio, uint16_t reason)
+{
+	for (size_t i = 0; i < HWSIM_MAX_RADIOS; i++) {
+		struct hwsim_radio *r = hwsim_medium_get_radio((uint8_t)i);
+		struct hwsim_supp_ctx *ctx;
+		struct ieee80211_mgmt mgmt;
+		union wpa_event_data ev;
+
+		if ((r == NULL) || (r == ap_radio) || !r->associated ||
+		    (memcmp(r->ap_bssid, ap_radio->bssid, ETH_ALEN) != 0)) {
+			continue;
+		}
+		r->associated = false;
+		memset(r->ap_bssid, 0, sizeof(r->ap_bssid));
+
+		ctx = (struct hwsim_supp_ctx *)r->supp_ctx;
+		if ((ctx == NULL) || (ctx->callbk_fns.deauth == NULL)) {
+			continue;
+		}
+
+		memset(&mgmt, 0, sizeof(mgmt));
+		mgmt.frame_control = IEEE80211_FC(WLAN_FC_TYPE_MGMT, WLAN_FC_STYPE_DEAUTH);
+		memcpy(mgmt.sa, ap_radio->bssid, ETH_ALEN);
+		memcpy(mgmt.bssid, ap_radio->bssid, ETH_ALEN);
+		mgmt.u.deauth.reason_code = sys_cpu_to_le16(reason);
+
+		memset(&ev, 0, sizeof(ev));
+		ev.deauth_info.addr = ap_radio->bssid;
+		ev.deauth_info.reason_code = reason;
+		ctx->callbk_fns.deauth(ctx->if_ctx, &ev, &mgmt);
+	}
 }
 
 static int hwsim_supp_authenticate(void *if_priv,
@@ -511,6 +555,7 @@ static int hwsim_supp_deinit_ap(void *if_priv)
 
 	radio->ap_mode = false;
 	radio->beacon_ie_len = 0;
+	hwsim_deauth_associated_stas(radio, WLAN_REASON_DEAUTH_LEAVING);
 	net_if_dormant_on(radio->iface);
 	return 0;
 }
