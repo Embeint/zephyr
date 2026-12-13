@@ -12,6 +12,7 @@
 #include <zephyr/net/ethernet.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_pkt.h>
+#include <zephyr/net/conn_mgr/connectivity_wifi_mgmt.h>
 #include <zephyr/net/wifi_mgmt.h>
 #include <zephyr/net/wifi_utils.h>
 #include <zephyr/random/random.h>
@@ -333,6 +334,9 @@ static const struct net_wifi_mgmt_offload hwsim_api = {
 				  CONFIG_WIFI_INIT_PRIORITY, &hwsim_api,	\
 				  ETHERNET_L2,				\
 				  NET_L2_GET_CTX_TYPE(ETHERNET_L2),	\
-				  NET_ETH_MTU);
+				  NET_ETH_MTU);					\
+	IF_ENABLED(DT_INST_PROP(n, zephyr_connectivity_wifi_mgmt),	\
+		   (CONNECTIVITY_WIFI_MGMT_BIND(			\
+			   Z_DEVICE_DT_DEV_ID(DT_DRV_INST(n)));))
 
 DT_INST_FOREACH_STATUS_OKAY(HWSIM_INIT)
