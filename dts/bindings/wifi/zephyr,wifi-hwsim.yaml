@@ -18,6 +18,16 @@ properties:
       Must be unique across all hwsim nodes in the system.
       Maximum value is CONFIG_WIFI_HWSIM_NUM_RADIOS - 1.
 
+  zephyr,connectivity-wifi-mgmt:
+    type: boolean
+    description: |
+      Bind the radio's network interface to the generic CONNECTIVITY_WIFI_MGMT
+      connection manager implementation, as a hardware Wi-Fi station driver
+      does. Only takes effect when
+      CONFIG_NET_CONNECTION_MANAGER_CONNECTIVITY_WIFI_MGMT is enabled. Leave it
+      unset on radios used as access points, so the connection manager only
+      drives the station interface.
+
   # MAC address configuration (local-mac-address, zephyr,random-mac-address,
   # zephyr,mac-address-prefix, nvmem-cells) is inherited from
   # ethernet-controller.yaml. If no MAC is configured the driver falls back to
