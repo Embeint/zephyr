@@ -12,6 +12,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
+#include <zephyr/net/ethernet.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/wifi_utils.h>
 #include <zephyr/sys/atomic.h>
@@ -143,6 +144,11 @@ static void *hwsim_supp_init(void *supp_drv_if_ctx, const char *iface_name,
 	radio->supp_ctx = ctx;
 	if_ctx->dev_priv = radio;
 	if_ctx->dev_ctx = net_if_get_device(iface);
+
+	/* As with hardware drivers, the interface is not operational until the
+	 * supplicant authorizes the port (STA) or starts an AP.
+	 */
+	net_if_dormant_on(iface);
 
 	/* Start the shared scan work queue exactly once, even if interfaces are
 	 * initialized concurrently.
@@ -495,6 +501,7 @@ static int hwsim_supp_init_ap(void *if_priv,
 	}
 	radio->freq_mhz = wifi_utils_chan_to_freq(WIFI_FREQ_BAND_2_4_GHZ, radio->channel);
 	radio->ap_mode = true;
+	net_if_dormant_off(radio->iface);
 	return 0;
 }
 
@@ -504,6 +511,7 @@ static int hwsim_supp_deinit_ap(void *if_priv)
 
 	radio->ap_mode = false;
 	radio->beacon_ie_len = 0;
+	net_if_dormant_on(radio->iface);
 	return 0;
 }
 
@@ -661,10 +669,65 @@ static int hwsim_supp_associate(void *if_priv,
 
 static int hwsim_supp_set_supp_port(void *if_priv, int authorized, char *bssid)
 {
-	ARG_UNUSED(if_priv);
-	ARG_UNUSED(authorized);
+	struct hwsim_radio *radio = (struct hwsim_radio *)if_priv;
+
 	ARG_UNUSED(bssid);
+
+	if (radio == NULL) {
+		return -EINVAL;
+	}
+
+	/* Data can only flow once the controlled port is authorized */
+	if (authorized != 0) {
+		net_if_dormant_off(radio->iface);
+	} else {
+		net_if_dormant_on(radio->iface);
+	}
 	return 0;
+}
+
+/*
+ * EAPOL frames are sent directly onto the medium rather than through the
+ * networking stack, which drops TX on the interface while it is dormant
+ * (before the port is authorized).
+ */
+static int hwsim_supp_tx_control_port(void *if_priv, const unsigned char *dest,
+				      unsigned short proto, const unsigned char *buf, size_t len,
+				      int no_encrypt)
+{
+	struct hwsim_radio *radio = (struct hwsim_radio *)if_priv;
+	struct net_linkaddr *lla;
+	struct net_eth_hdr *hdr;
+	size_t frame_len = sizeof(*hdr) + len;
+	uint8_t *frame;
+	int ret;
+
+	ARG_UNUSED(no_encrypt);
+
+	if ((radio == NULL) || (dest == NULL) || (buf == NULL)) {
+		return -EINVAL;
+	}
+	if (frame_len > HWSIM_FRAME_MTU) {
+		return -EMSGSIZE;
+	}
+	lla = net_if_get_link_addr(radio->iface);
+	if ((lla == NULL) || (lla->len < ETH_ALEN)) {
+		return -EINVAL;
+	}
+
+	frame = k_malloc(frame_len);
+	if (frame == NULL) {
+		return -ENOMEM;
+	}
+	hdr = (struct net_eth_hdr *)frame;
+	memcpy(hdr->dst.addr, dest, ETH_ALEN);
+	memcpy(hdr->src.addr, lla->addr, ETH_ALEN);
+	hdr->type = sys_cpu_to_be16(proto);
+	memcpy(frame + sizeof(*hdr), buf, len);
+
+	ret = hwsim_medium_xmit(radio->idx, frame, (uint16_t)frame_len, false);
+	k_free(frame);
+	return ret;
 }
 
 /*
@@ -835,8 +898,8 @@ static int hwsim_supp_get_capa(void *if_priv, struct wpa_driver_capa *capa)
 	 * selecting suites. SAE commit/confirm are relayed as Authentication
 	 * frames over the medium (see hwsim_supp_authenticate / _mgmt_rx).
 	 */
-	capa->flags = WPA_DRIVER_FLAGS_SME | WPA_DRIVER_FLAGS_AP |
-		      WPA_DRIVER_FLAGS_SAE;
+	capa->flags = WPA_DRIVER_FLAGS_SME | WPA_DRIVER_FLAGS_AP | WPA_DRIVER_FLAGS_SAE |
+		      WPA_DRIVER_FLAGS_CONTROL_PORT;
 	return 0;
 }
 
@@ -904,6 +967,7 @@ const struct zep_wpa_supp_dev_ops hwsim_wpa_supp_ops = {
 	.deinit_ap = hwsim_supp_deinit_ap,
 	.start_ap = hwsim_supp_start_ap,
 	.set_supp_port = hwsim_supp_set_supp_port,
+	.tx_control_port = hwsim_supp_tx_control_port,
 	.sta_add = hwsim_supp_sta_add,
 	.sta_remove = hwsim_supp_sta_remove,
 	.sta_set_flags = hwsim_supp_sta_set_flags,
