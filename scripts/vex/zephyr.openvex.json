@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Embeint/zephyr/scripts/vex/zephyr.openvex.json",
   "author": "Embeint Holdings Pty Ltd",
-  "timestamp": "2026-11-07T02:06:42Z",
-  "version": 1,
+  "timestamp": "2026-12-14T11:35:29Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -154,6 +154,97 @@
       ],
       "status": "fixed",
       "status_notes": "Fixed upstream before v4.5.0-rc1 by commit 99a164df5cea; CVE record affected range ends at 4.6.0 and does not account for the fix being included in v4.5.0. Fix commits: 99a164df5cea5af76e32b57c6d51854f018969a2"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-6682"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed by the upstream FatFs R0.16 patch-2 (mount_volume() caps the FAT size at the FAT32 maximum), applied in the fatfs module as commit 1df06d0 and pulled in by the manifest update to fatfs 4f60a12. Fix commits: 2f316a6ff60d27cec03869e16240bcdbc9818685"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-6683"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed by the upstream FatFs R0.16 patch-2 (mount_volume() rejects exFAT volumes with fewer than MIN_EXFAT clusters), applied in the fatfs module as commit 1df06d0 and pulled in by the manifest update to fatfs 4f60a12. Fix commits: 2f316a6ff60d27cec03869e16240bcdbc9818685"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-6686"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed locally in the fatfs module by commit a55a7a8 (f_lseek() zeroes the region exposed when a file is extended past EOF), pulled in by the manifest update to fatfs 4f60a12. Fix commits: 2f316a6ff60d27cec03869e16240bcdbc9818685"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-6687"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed by the upstream FatFs R0.16 patch-2 (f_getlabel() clamps the exFAT label to 11 characters), applied in the fatfs module as commit 1df06d0 and pulled in by the manifest update to fatfs 4f60a12. Fix commits: 2f316a6ff60d27cec03869e16240bcdbc9818685"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-6688"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:elm-chan:fatfs:r0.16:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Caller-side long file name copy pattern, not a defect in ff.c. fs_readdir() already bounds the copy (CVE-2020-13598); the POSIX readdir() copy into struct dirent is bounded by commit 567b2c93451c. Fix commits: 567b2c93451c7190000fa4515bc3439ce9633014"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-115492"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:trustedfirmware:tf-psa-crypto:1.1.2:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:trustedfirmware:tf-psa-crypto:1.1.2:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The leak requires the AES tables to be stored with the code in flash. CONFIG_MBEDTLS_AES_ROM_TABLES is disabled by default, so the tables are generated in RAM; ARIA and Camellia, which always use tables in flash, are only built when explicitly enabled. Applications must not enable CONFIG_MBEDTLS_AES_ROM_TABLES for long-term keys and should prefer a hardware AES accelerator where available."
     }
   ]
 }
