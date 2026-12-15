@@ -6,6 +6,8 @@
 
 #include "test_backend.h"
 
+#include <modem_cellular_test.h>
+
 #define DT_DRV_COMPAT zephyr_modem_cellular_test
 
 #include <zephyr/modem/backend/uart.h>
@@ -178,13 +180,21 @@ static void test_backend_record_byte(struct test_pipe *tpipe, uint8_t byte)
 
 	if (byte == '\r') {
 		tpipe->line[tpipe->line_len] = '\0';
+		tpipe->line_len = 0;
+		if (strcmp(tpipe->line, MODEM_CELLULAR_TEST_QUIET_PERIODIC_CMD) == 0) {
+			/* Answered here, so that tests need not handle it */
+			static const char ok[] = "OK\r\n";
+
+			(void)ring_buf_put(&tpipe->rx_rb, (const uint8_t *)ok, strlen(ok));
+			modem_pipe_notify_receive_ready(&tpipe->pipe);
+			return;
+		}
 		LOG_INF("%s <- modem_cellular: %s", test_backend_pipe_name(tpipe->id), tpipe->line);
 		strncpy(line.data, tpipe->line, sizeof(line.data) - 1);
 		/* Runs on the driver's thread, so leave asserting to the test thread */
 		if (k_msgq_put(&line_msgq, &line, K_NO_WAIT) != 0) {
 			lines_lost = true;
 		}
-		tpipe->line_len = 0;
 		return;
 	}
 

@@ -199,13 +199,19 @@ ZTEST(modem_cellular_v2_periodic, test_resume_before_due)
 		     "ran before the periodic script interval");
 }
 
-ZTEST(modem_cellular_v2_periodic, test_no_periodic_script)
+/*
+ * Every vendor supplies a periodic script. The test backend answers the one given to instances
+ * with the no-periodic-script property itself, which still runs and is reported.
+ */
+ZTEST(modem_cellular_v2_periodic, test_quiet_periodic_script)
 {
-	zassert_equal(-ENOTSUP, cellular_modem_pause_periodic_script(modem_no_periodic));
-	zassert_equal(-ENOTSUP, cellular_modem_resume_periodic_script(modem_no_periodic));
-
 	boot_to_ready(modem_no_periodic);
-	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS * 2));
+	expect_comms_check(true);
+	expect_comms_check(true);
+	expect_no_line(K_NO_WAIT);
+
+	zassert_ok(cellular_modem_pause_periodic_script(modem_no_periodic));
+	zassert_ok(cellular_modem_resume_periodic_script(modem_no_periodic));
 }
 
 /* The serving cell the periodic script reports is the network status */

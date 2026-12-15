@@ -218,6 +218,33 @@ ZTEST(modem_cellular_v2_lte_rf, test_enable_failure_reported_after_retries)
 	enable_rf();
 }
 
+/*
+ * After a failure, any new request tries again, even while another request is still held, as
+ * the PPP device's request is while its interface is up.
+ */
+ZTEST(modem_cellular_v2_lte_rf, test_new_request_after_failure_retries)
+{
+	boot_to_ready();
+	watch_enable_failures();
+	zassert_ok(modem_cellular_lte_rf_request(modem));
+	answer(TEST_APN_CMD, false);
+	expect_enable_failure(CELLULAR_LTE_RF_ENABLE_FAILURE_APN, K_SECONDS(1));
+
+	zassert_ok(modem_cellular_lte_rf_request(modem));
+	answer(TEST_APN_CMD, true);
+	answer(MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD, true);
+
+	/* A request joining an attempt in progress does not start another */
+	zassert_ok(modem_cellular_lte_rf_request(modem));
+	expect_no_line(K_MSEC(100));
+
+	for (int i = 0; i < 3; i++) {
+		zassert_ok(modem_cellular_lte_rf_release(modem));
+	}
+	answer(MODEM_CELLULAR_TEST_LTE_RF_DISABLE_CMD, true);
+	zassert_equal(0, k_msgq_num_used_get(&enable_failures));
+}
+
 /* A failed enable is not retried once the request is released, the LTE RF being off */
 ZTEST(modem_cellular_v2_lte_rf, test_enable_failure_released)
 {

@@ -520,6 +520,74 @@ ZTEST(modem_cellular_v2_ppp, test_fatal_error_on_failed_boot)
 	zassert_equal(0, k_msgq_num_used_get(&fatal_errors), "fatal error raised again");
 }
 
+static void watch_fatal_errors(void)
+{
+	fatal_error_iface = ppp_iface();
+	k_msgq_purge(&fatal_errors);
+	net_mgmt_init_event_callback(&fatal_error_cb, fatal_error_handler,
+				     NET_EVENT_CONN_IF_FATAL_ERROR);
+	net_mgmt_add_event_callback(&fatal_error_cb);
+}
+
+static void expect_fatal_error(int expected)
+{
+	int reason;
+
+	zassert_ok(k_msgq_get(&fatal_errors, &reason, K_SECONDS(2)), "no fatal error raised");
+	zassert_equal(expected, reason, "reason %d", reason);
+}
+
+static void fail_dlci1(const char *cmd)
+{
+	expect_line(TEST_BACKEND_PIPE_DLCI1, cmd);
+	respond_error(TEST_BACKEND_PIPE_DLCI1);
+	expect_read(TEST_BACKEND_PIPE_DLCI1);
+}
+
+/* Take the interface down while the LTE RF was never enabled, answering the shutdown */
+static void link_down_lte_rf_off(void)
+{
+	zassert_ok(net_if_down(ppp_iface()));
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SHUTDOWN_CMD);
+	ok(TEST_BACKEND_PIPE_UART);
+	expect_state(core, TEST_BACKEND_STATE_OFF);
+	expect_pm_state(ppp_device(), PM_DEVICE_STATE_SUSPENDED);
+	expect_pm_state(core, PM_DEVICE_STATE_SUSPENDED);
+}
+
+/*
+ * The core giving up on enabling the LTE RF, which the call needs, is reported as a fatal
+ * connectivity error rather than leaving the interface waiting for the modem to attach. The
+ * core does not try again by itself, while taking the interface down and up again does.
+ */
+ZTEST(modem_cellular_v2_ppp, test_fatal_error_on_lte_rf_enable_failure)
+{
+	watch_fatal_errors();
+
+	/* Configuring the data context with the APN fails at once */
+	zassert_ok(net_if_up(ppp_iface()));
+	advance_to(core, BOOT_AT_READY);
+	fail_dlci1(TEST_APN_CMD);
+	expect_fatal_error(-EINVAL);
+	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS * 2));
+	link_down_lte_rf_off();
+
+	/* Enabling the LTE RF fails on every retry */
+	zassert_ok(net_if_up(ppp_iface()));
+	advance_to(core, BOOT_AT_READY);
+	expect_apn_configured();
+	for (int i = 0; i <= CONFIG_MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES; i++) {
+		fail_dlci1(MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD);
+	}
+	expect_fatal_error(-ENETDOWN);
+	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS * 2));
+	link_down_lte_rf_off();
+
+	link_up();
+	link_down();
+	zassert_equal(0, k_msgq_num_used_get(&fatal_errors), "fatal error raised again");
+}
+
 /* Take the interface down and wait for both devices to suspend, answering nothing */
 K_SEM_DEFINE(no_configuration, 0, 1);
 static struct net_mgmt_event_callback no_configuration_cb;

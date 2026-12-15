@@ -20,7 +20,9 @@ properties:
 
   no-periodic-script:
     type: boolean
-    description: Omit the optional periodic status script
+    description: |
+      Omit the optional periodic status script. MODEM_CELLULAR_V2 requires one, so these
+      instances get a periodic command there that the test backend answers itself.
 
   no-shutdown-script:
     type: boolean

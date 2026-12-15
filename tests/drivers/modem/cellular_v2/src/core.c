@@ -380,8 +380,8 @@ ZTEST(modem_cellular_v2_core, test_dlci1_close_after_attach_recovers)
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
 }
 
-/* The init script waits for the UART to close and reopen at the new baudrate, however long the
- * close takes
+/* The init script waits for the UART to close and reopen at the new baudrate, up to the close
+ * timeout
  */
 ZTEST(modem_cellular_v2_core, test_baudrate_waits_for_close)
 {
@@ -400,6 +400,23 @@ ZTEST(modem_cellular_v2_core, test_baudrate_waits_for_close)
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_INIT_CMD);
 	zassert_equal(TARGET_BAUDRATE, uart_baudrate(modem),
 		      "init script not run at the new baudrate");
+}
+
+/* A UART that never finishes closing after the set baudrate script recovers the modem */
+ZTEST(modem_cellular_v2_core, test_baudrate_close_timeout_recovers)
+{
+	modem_restart(modem);
+	advance_to(modem, BOOT_SET_BAUDRATE);
+	test_backend_pipe_close_hold(TEST_BACKEND_PIPE_UART);
+	ok(TEST_BACKEND_PIPE_UART);
+	zassert_true(test_backend_pipe_wait_for_close(TEST_BACKEND_PIPE_UART, K_SECONDS(1)),
+		     "UART not closed after the set baudrate script");
+
+	/* Nothing is sent until the close times out after 2 s */
+	expect_no_line(K_MSEC(1500));
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
+	zassert_equal(modem_power_up_baudrate(modem), uart_baudrate(modem),
+		      "baudrate changed without the UART closing");
 }
 
 static K_SEM_DEFINE(workqueue_release, 0, 1);

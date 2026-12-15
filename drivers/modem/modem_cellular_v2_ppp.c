@@ -43,6 +43,12 @@
  * NET_EVENT_CONN_IF_FATAL_ERROR on its interface. Taking the interface down and up again
  * starts over.
  *
+ * When the core gives up enabling the LTE RF, reporting CELLULAR_EVENT_LTE_RF_ENABLE_FAILED, the
+ * PPP device raises NET_EVENT_CONN_IF_FATAL_ERROR too, with -EINVAL when the data context could
+ * not be configured with the APN, and -ENETDOWN when the LTE RF could not be enabled. The core
+ * then only tries again on a new LTE RF request or once it restarts the modem, so taking the
+ * interface down and up again, which makes a new request, starts over.
+ *
  * Resuming the PPP device fails with -ENODATA when no APN is available for the data context,
  * which is raised as NET_EVENT_CONN_IF_NO_CONFIGURATION on its interface. Taking the
  * interface down and up again once cellular_set_apn() has set one starts over.
@@ -172,7 +178,7 @@ enum modem_cellular_ppp_signal {
 	PPP_SIGNAL_CALL_ENDED,
 	/* PPP reported the link dead */
 	PPP_SIGNAL_PPP_DEAD,
-	/* The core gave up on the modem */
+	/* The core gave up on the modem or on enabling its LTE RF */
 	PPP_SIGNAL_LINK_FAILED,
 	/* The requested power state changed */
 	PPP_SIGNAL_PM,
@@ -258,7 +264,14 @@ static void modem_cellular_ppp_stop_timer(struct modem_cellular_ppp_data *data)
 /* Events of the core about the link, alongside those of the application's callback */
 #define MODEM_CELLULAR_PPP_CORE_EVENTS                                                             \
 	(CELLULAR_EVENT_REGISTRATION_STATUS_CHANGED | CELLULAR_EVENT_DATA_CONTEXT_CHANGED |        \
-	 CELLULAR_EVENT_MODEM_FAILED)
+	 CELLULAR_EVENT_MODEM_FAILED | CELLULAR_EVENT_LTE_RF_ENABLE_FAILED)
+
+/* Reason raised for a failure to enable the LTE RF, which the call needs */
+static int
+modem_cellular_ppp_lte_rf_failure_reason(const struct cellular_evt_lte_rf_enable_failed *evt)
+{
+	return (evt->cause == CELLULAR_LTE_RF_ENABLE_FAILURE_APN) ? -EINVAL : -ENETDOWN;
+}
 
 static void modem_cellular_ppp_core_handler(const struct device *dev, enum cellular_event event,
 					    const void *payload, void *user_data)
@@ -283,6 +296,12 @@ static void modem_cellular_ppp_core_handler(const struct device *dev, enum cellu
 	case CELLULAR_EVENT_MODEM_FAILED:
 		/* Reported from the workqueue the state machine runs on */
 		data->failure_reason = ((const struct cellular_evt_modem_failed *)payload)->reason;
+		modem_cellular_ppp_signal(data, PPP_SIGNAL_LINK_FAILED);
+		break;
+
+	case CELLULAR_EVENT_LTE_RF_ENABLE_FAILED:
+		/* Reported from the workqueue the state machine runs on */
+		data->failure_reason = modem_cellular_ppp_lte_rf_failure_reason(payload);
 		modem_cellular_ppp_signal(data, PPP_SIGNAL_LINK_FAILED);
 		break;
 
@@ -411,8 +430,8 @@ static enum smf_state_result modem_cellular_ppp_active_run(void *obj)
 		return SMF_EVENT_HANDLED;
 
 	case PPP_EVENT_LINK_FAILED:
-		/* The core stays powered down until the interface is taken down and up again */
-		LOG_ERR("Modem failed, no further connection attempts");
+		/* The core does not try again until the interface is taken down and up again */
+		LOG_ERR("Link failed (%d), no further connection attempts", data->failure_reason);
 		net_mgmt_event_notify_with_info(NET_EVENT_CONN_IF_FATAL_ERROR,
 						modem_cellular_ppp_iface(data),
 						&data->failure_reason,

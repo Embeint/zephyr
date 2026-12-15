@@ -7,59 +7,78 @@
 /*
  * Cellular modem driver built on the State Machine Framework.
  *
- * Boots the modem until CMUX is connected and the AT command channel is open, and powers
- * it down again on suspend. The driver keeps the AT command channel on DLCI 1 for its
- * chat, while the PPP channel on DLCI 2 is handed out through a pipelink.
+ * Boots the modem until CMUX is connected and the AT command channel is open, enables the LTE
+ * RF while it is requested, and powers the modem down again on suspend. The driver keeps the AT
+ * command channel on DLCI 1 for its chat, while the PPP channel on DLCI 2 is handed out through
+ * a pipelink.
  *
- *   IDLE                    Modem powered down
+ *   IDLE                    Modem powered down, or left as it is when it cannot be reached
  *   ACTIVE                  Modem powered, or being powered up or down
- *     BOOT                  Bringing the modem up, a suspend returns to IDLE
+ *     BOOT                  Bringing the modem up. A suspend returns to IDLE, waiting for a
+ *                           reset or power-on pulse to complete first so that the modem's
+ *                           power state is known
  *       RESET_PULSE
  *       AWAIT_RESET
  *       POWER_ON_PULSE
  *       AWAIT_POWER_ON
  *       SET_BAUDRATE
  *       RUN_INIT_SCRIPT
- *       RECOVERY
+ *       RECOVERY            Restarting the modem after a fault, with a growing backoff,
+ *                           until the maximum number of recoveries
  *       RECOVERY_CMUX_DISCONNECT  Returning a modem without power or reset control to AT mode
  *       CONNECT_CMUX
  *     CMUX_CONNECTED        CMUX up, chat on the AT command channel once open, tracking
  *                           the registration and data context it reports
  *       OPEN_DLCI1
  *       RUN_DLCI_SETUP
- *       ENABLE_REPORTS      Enabling the error codes, registration and data context reports
- *                           the driver relies on, on the AT command channel
+ *       ENABLE_REPORTS      Enabling the error codes, +CEREG registration and +CGEV data
+ *                           context reports on the AT command channel. +CREG and +CGREG are
+ *                           left to vendor scripts, for modems that fall back to 2G or 3G
  *       AWAIT_SIM           Querying the SIM status until it is known or the SIM timeout
- *                           passes, reported with CELLULAR_EVENT_SIM_STATUS_CHANGED
+ *                           passes, reported with CELLULAR_EVENT_SIM_STATUS_CHANGED. Recovers
+ *                           the modem if nothing on the channel has answered by then
  *       RUN_SIM_READY       Vendor script run once the SIM is ready
- *       RUN_BOARD_INIT      Board-specific script, if any
+ *       RUN_BOARD_INIT      Board-specific script, if any, retried and then recovering the
+ *                           modem on repeated failures
  *       READY               AT command channel set up, PPP and user pipelinks connected,
  *                           reported with CELLULAR_EVENT_MODEM_READY, the periodic script
  *                           due every periodic script interval
  *         LTE_RF_OFF        As the init script leaves it, until the LTE RF is requested
  *         CONFIGURE_APN     Configuring the data context with the APN while the LTE RF is
- *                           off, retried every LTE RF retry interval while it fails,
- *                           skipped with the default PDP context
- *         LTE_RF_ENABLE
+ *                           off, skipped with the default PDP context
+ *         LTE_RF_ENABLE     Retried a limited number of times. Giving up, or failing to
+ *                           configure the APN, returns to LTE_RF_OFF and is reported with
+ *                           CELLULAR_EVENT_LTE_RF_ENABLE_FAILED, the requests still held but
+ *                           only tried again on a new request
  *         LTE_RF_ON         Until the last LTE RF request is released
  *         LTE_RF_DISABLE
  *         RUN_PERIODIC      Periodic script, run from LTE_RF_OFF or LTE_RF_ON and returning
  *                           to it, enough consecutive failures of which recover the modem
- *     POWER_DOWN           Taking the modem down, a suspend completes in IDLE
+ *     POWER_DOWN            Taking the modem down, a suspend completes in IDLE
  *       CMUX_DISCONNECT
  *       RUN_SHUTDOWN_SCRIPT
  *       POWER_OFF_PULSE
- *       AWAIT_POWER_OFF
+ *       AWAIT_POWER_OFF     Waiting out the modem's shutdown time, after the shutdown script
+ *                           or the power-off pulse
+ *
+ * Every vendor must supply a periodic script. It is the only check that finds an AT command
+ * channel that stops answering once the modem is ready, as the driver otherwise sends nothing
+ * on it until the LTE RF requests change.
  *
  * Events run through the state machine on the modem workqueue, which the chat, CMUX and PPP
  * modules also run on, so that the reports they parse are serialised with it. Events that
- * report a level, the requested power state and the LTE RF requests, are signalled through
- * atomic flags, which coalesce rather than being lost when they arrive faster than they are
- * handled. Other events, which carry data or report edges, are queued.
+ * report a level are signalled through atomic flags, which coalesce rather than being lost when
+ * they arrive faster than they are handled: the requested power state, the LTE RF requests, the
+ * periodic script falling due, and the completion of the one chat script that can be running,
+ * whose result is latched alongside. Script results are handled once the queued events are,
+ * before the other signals. The other events, which report edges such as the bus and CMUX
+ * channels opening and closing, are queued.
  *
  * The state timer expires on the same workqueue. Its timeout is run once the events queued
  * before it are handled, and only if neither a transition nor a restart of the timer has
- * superseded it, so a timeout is only ever seen by the state that started the timer.
+ * superseded it, so a timeout is only ever seen by the state that started the timer. Every
+ * state that waits for the bus to close also runs the timer, so a close that never completes
+ * recovers the modem rather than leaving it waiting.
  */
 
 #include <zephyr/kernel.h>
@@ -89,7 +108,7 @@ LOG_MODULE_REGISTER(modem_cellular, CONFIG_MODEM_LOG_LEVEL);
 
 /* Time for the modem to switch its UART into CMUX mode after the init script */
 #define MODEM_CELLULAR_CMUX_SWITCH_DELAY       K_MSEC(100)
-/* Time for the UART backend to finish closing after init */
+/* Time for the UART backend to finish closing after the baudrate change or init script */
 #define MODEM_CELLULAR_UART_CLOSE_TIMEOUT      K_SECONDS(2)
 /* Time for the modem to acknowledge a CMUX disconnect */
 #define MODEM_CELLULAR_CMUX_DISCONNECT_TIMEOUT K_SECONDS(2)
@@ -861,6 +880,7 @@ static void modem_cellular_set_baudrate_entry(void *obj)
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 	int ret;
 
+	data->baudrate_bus_closed = false;
 	ret = modem_cellular_open_bus(data);
 	if (ret < 0) {
 		LOG_ERR("Failed to open bus (%d)", ret);
@@ -892,10 +912,13 @@ static enum smf_state_result modem_cellular_set_baudrate_run(void *obj)
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 		if (modem_cellular_close_bus(data) < 0) {
 			modem_cellular_enter_recovery(data);
+		} else {
+			modem_cellular_start_timer(data, MODEM_CELLULAR_UART_CLOSE_TIMEOUT);
 		}
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_BUS_CLOSED:
+		data->baudrate_bus_closed = true;
 		previous = modem_cellular_baudrate_update(
 			data, config->vendor->instance->target_baudrate);
 		if (data->original_baudrate == 0U) {
@@ -913,6 +936,12 @@ static enum smf_state_result modem_cellular_set_baudrate_run(void *obj)
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
+		if (!data->baudrate_bus_closed) {
+			LOG_WRN("Timed out closing bus after baudrate change");
+			modem_cellular_enter_recovery(data);
+			return SMF_EVENT_HANDLED;
+		}
+		/* The modem has had time to switch to the new baudrate */
 		modem_cellular_set_state(data, STATE_RUN_INIT_SCRIPT);
 		return SMF_EVENT_HANDLED;
 
@@ -1663,11 +1692,6 @@ static enum smf_state_result modem_cellular_run_board_init_run(void *obj)
 	}
 }
 
-static bool modem_cellular_has_periodic_script(const struct modem_cellular_config *config)
-{
-	return config->vendor->common->scripts.periodic != NULL;
-}
-
 static void modem_cellular_periodic_handler(struct k_work *item)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(item);
@@ -1687,16 +1711,13 @@ static void modem_cellular_ready_entry(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 
+	k_mutex_lock(&data->api_lock, K_FOREVER);
 	data->lte_rf_enable_failed = false;
+	k_mutex_unlock(&data->api_lock);
 	data->script_failure_counter = 0;
 	data->periodic_pending = false;
-	if (modem_cellular_has_periodic_script(modem_cellular_config(data))) {
-		/* The fault driving recovery has cleared once the periodic script succeeds */
-		modem_cellular_schedule_periodic(data);
-	} else {
-		/* Nothing left to check the modem with */
-		data->recovery_count = 0;
-	}
+	/* The fault driving recovery has cleared once the periodic script succeeds */
+	modem_cellular_schedule_periodic(data);
 	/* Only hand out the other channels once the AT command channel is ready for commands */
 	modem_cellular_notify_pipelinks_connected(data);
 	modem_cellular_emit_event(data, CELLULAR_EVENT_MODEM_READY, NULL);
@@ -1835,11 +1856,11 @@ static enum smf_state_result modem_cellular_lte_rf_off_run(void *obj)
 		 (data->lte_rf_attempt_generation != data->lte_rf_request_generation));
 	if (start) {
 		data->lte_rf_attempt_generation = data->lte_rf_request_generation;
+		data->lte_rf_enable_failed = false;
 	}
 	k_mutex_unlock(&data->api_lock);
 
 	if (start) {
-		data->lte_rf_enable_failed = false;
 		data->lte_rf_enable_retries_left = CONFIG_MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES;
 		/* Apply a custom APN while LTE RF is still off. */
 		modem_cellular_set_state(data, modem_cellular_config(data)->use_default_pdp_context
@@ -1887,8 +1908,10 @@ static void modem_cellular_lte_rf_fail_enable(struct modem_cellular_data *data,
 		.cause = cause,
 	};
 
-	/* A failed request remains held, but only a new request can try again. */
+	/* The requests remain held, but only a new request tries again */
+	k_mutex_lock(&data->api_lock, K_FOREVER);
 	data->lte_rf_enable_failed = true;
+	k_mutex_unlock(&data->api_lock);
 	modem_cellular_lte_rf_stop_enable(data);
 	modem_cellular_emit_event(data, CELLULAR_EVENT_LTE_RF_ENABLE_FAILED, &evt);
 }
@@ -2785,7 +2808,8 @@ int modem_cellular_lte_rf_request(const struct device *dev)
 	k_mutex_lock(&data->api_lock, K_FOREVER);
 	if (!modem_cellular_has_apn(data)) {
 		ret = -ENODATA;
-	} else if (atomic_inc(&data->lte_rf_refs) == 0) {
+	} else if ((atomic_inc(&data->lte_rf_refs) == 0) || data->lte_rf_enable_failed) {
+		/* A new attempt, also after a failure while other requests are still held */
 		data->lte_rf_request_generation++;
 		modem_cellular_signal(data, MODEM_CELLULAR_SIGNAL_LTE_RF);
 	}
@@ -2847,10 +2871,6 @@ int cellular_modem_pause_periodic_script(const struct device *dev)
 {
 	struct modem_cellular_data *data = dev->data;
 
-	if (!modem_cellular_has_periodic_script(dev->config)) {
-		return -ENOTSUP;
-	}
-
 	if (!atomic_cas(&data->periodic_paused, 0, 1)) {
 		return -EINVAL;
 	}
@@ -2861,10 +2881,6 @@ int cellular_modem_pause_periodic_script(const struct device *dev)
 int cellular_modem_resume_periodic_script(const struct device *dev)
 {
 	struct modem_cellular_data *data = dev->data;
-
-	if (!modem_cellular_has_periodic_script(dev->config)) {
-		return -ENOTSUP;
-	}
 
 	if (!atomic_cas(&data->periodic_paused, 1, 0)) {
 		return -EINVAL;
@@ -3026,6 +3042,8 @@ static void modem_cellular_assert_scripts(const struct device *dev)
 		 dev->name);
 	__ASSERT(scripts->lte_rf_disable != NULL, "%s: LTE RF disable script is required",
 		 dev->name);
+	/* The only check that finds an AT channel that stops answering once ready */
+	__ASSERT(scripts->periodic != NULL, "%s: periodic script is required", dev->name);
 
 	if (instance != NULL) {
 		MODEM_CELLULAR_ASSERT_SCRIPT(dev, instance, set_baudrate);
@@ -3047,6 +3065,10 @@ int modem_cellular_init(const struct device *dev)
 	int ret;
 
 	modem_cellular_assert_scripts(dev);
+	if (config->vendor->common->scripts.periodic == NULL) {
+		LOG_ERR("%s: periodic script is required", dev->name);
+		return -EINVAL;
+	}
 
 	data->dev = dev;
 

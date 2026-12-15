@@ -112,6 +112,14 @@ MODEM_CHAT_SCRIPT_DEFINE(periodic_chat_script, periodic_chat_cmds, abort_matches
 			 modem_cellular_chat_callback_handler, 1);
 #endif
 
+#if defined(CONFIG_MODEM_CELLULAR_V2) && DT_ANY_INST_HAS_BOOL_STATUS_OKAY(no_periodic_script)
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(quiet_periodic_chat_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP(MODEM_CELLULAR_TEST_QUIET_PERIODIC_CMD,
+							 ok_match));
+MODEM_CHAT_SCRIPT_DEFINE(quiet_periodic_chat_script, quiet_periodic_chat_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 1);
+#endif
+
 #if DT_ANY_INST_HAS_BOOL_STATUS_OKAY(conditional_periodic_script)
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(
 	conditional_periodic_chat_cmds,
@@ -179,10 +187,18 @@ static const struct uart_emul_device_api test_emul_api;
 #define TEST_SCRIPT(inst, property, script)                                                        \
 	COND_CODE_1(DT_INST_PROP(inst, property), (NULL), (&script))
 
+/* MODEM_CELLULAR_V2 requires a periodic script, which the backend answers for these instances */
+#if defined(CONFIG_MODEM_CELLULAR_V2)
+#define NO_PERIODIC_SCRIPT (&quiet_periodic_chat_script)
+#else
+#define NO_PERIODIC_SCRIPT NULL
+#endif
+
 #define PERIODIC_SCRIPT(inst)                                                                      \
 	COND_CODE_1(DT_INST_PROP(inst, conditional_periodic_script),                               \
 		    (&conditional_periodic_chat_script),                                           \
-		    (TEST_SCRIPT(inst, no_periodic_script, periodic_chat_script)))
+		    (COND_CODE_1(DT_INST_PROP(inst, no_periodic_script), (NO_PERIODIC_SCRIPT),     \
+				 (&periodic_chat_script))))
 
 #define INIT_SCRIPT(inst)                                                                          \
 	COND_CODE_1(DT_INST_PROP(inst, modem_info_script),                                         \

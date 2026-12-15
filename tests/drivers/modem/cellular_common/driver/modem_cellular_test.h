@@ -22,6 +22,13 @@ extern "C" {
 #define MODEM_CELLULAR_TEST_LTE_RF_DISABLE_CMD "AT+ZEPHYRTEST=LTE_RF_DISABLE"
 #define MODEM_CELLULAR_TEST_SIM_READY_CMD      "AT+ZEPHYRTEST=SIM_READY"
 
+/*
+ * Periodic script command of instances with the no-periodic-script property under
+ * MODEM_CELLULAR_V2, which requires a periodic script. The test backend answers it with OK
+ * itself and does not pass it on as a line, so that tests need not handle it.
+ */
+#define MODEM_CELLULAR_TEST_QUIET_PERIODIC_CMD "AT+ZEPHYRTEST=QUIET_PERIODIC"
+
 /* Sent after MODEM_CELLULAR_TEST_PERIODIC_CMD by instances with the conditional-periodic-script
  * property, while the LTE RF is disabled, while it is enabled and while registered respectively.
  */

@@ -99,7 +99,7 @@ struct modem_cellular_data {
 
 	/* Number of LTE RF requests held */
 	atomic_t lte_rf_refs;
-	/* Advanced under api_lock when the first RF request is taken */
+	/* Advanced under api_lock when the first request is taken, or any after a failure */
 	uint32_t lte_rf_request_generation;
 	uint32_t lte_rf_attempt_generation;
 	uint8_t lte_rf_enable_retries_left;
@@ -158,6 +158,8 @@ struct modem_cellular_data {
 	bool boot_power_confirmed;
 	/* Init script result while waiting for the UART to close */
 	bool init_script_succeeded;
+	/* Whether the UART has closed after the baudrate change, which is then waited out */
+	bool baudrate_bus_closed;
 	/* Set when suspension during the init script leaves the powered modem at the new
 	 * baudrate, which a resume must retain until the modem is power-cycled.
 	 */
@@ -235,7 +237,7 @@ struct modem_cellular_ppp_data {
 	bool hangup_elapsed;
 	/* Reports the PPP link dead, e.g. on NO CARRIER */
 	struct net_mgmt_event_callback ppp_dead_cb;
-	/* Reason the core gave for the modem failing */
+	/* Reason raised for the core giving up on the modem or on enabling its LTE RF */
 	int failure_reason;
 
 	/* Chat for the dial script, run on the PPP channel */
@@ -329,8 +331,11 @@ int modem_cellular_ppp_pm_action(const struct device *dev, enum pm_device_action
  * cannot be changed while a request is held.
  *
  * If APN configuration fails or the RF enable retries are exhausted, the modem emits
- * @ref CELLULAR_EVENT_LTE_RF_ENABLE_FAILED. Requests remain held. Release all requests and make
- * a new request to try again while the modem stays powered.
+ * @ref CELLULAR_EVENT_LTE_RF_ENABLE_FAILED. Requests remain held, and the modem does not try
+ * again until a new request is made, which need not follow releasing every request held, or
+ * until it is restarted. The modem's PPP device, which holds a request while its network
+ * interface is up, raises the failure as NET_EVENT_CONN_IF_FATAL_ERROR, and makes a new
+ * request when the interface is taken down and up again.
  *
  * Cellular event callbacks run on the modem workqueue. Defer LTE RF requests and synchronous
  * runtime PM reference acquisition for the modem or its PPP device to a different thread.

@@ -123,6 +123,11 @@ config MODEM_CELLULAR_PERIODIC_SCRIPT_MS
 	int "Periodic script interval in milliseconds"
 	default 30000 if DT_HAS_NORDIC_NRF93M1_ENABLED
 	default 2000
+	help
+	  Interval between runs of the vendor's periodic script while the modem
+	  is ready. MODEM_CELLULAR_V2 requires every vendor to supply a periodic
+	  script, as it is the only check that finds a modem that stops
+	  answering once ready.
 
 config MODEM_CELLULAR_UART_BUFFER_SIZES
 	int "The UART receive and transmit buffer sizes in bytes."
@@ -173,8 +178,8 @@ config MODEM_CELLULAR_MAX_RECOVERIES
 	  After this many consecutive recovery attempts without
 	  restored service, the driver suspends to idle instead of resetting the modem
 	  indefinitely. The counter resets once CMUX reconnects, or with
-	  MODEM_CELLULAR_V2 once the modem is ready and its periodic script, if
-	  any, succeeds. Set to 0 to retry without a limit.
+	  MODEM_CELLULAR_V2 once the modem is ready and its periodic script
+	  succeeds. Set to 0 to retry without a limit.
 
 	  With MODEM_CELLULAR_V2 and runtime power management, a terminal
 	  failure emits CELLULAR_EVENT_MODEM_FAILED. Release all runtime PM
