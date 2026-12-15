@@ -119,7 +119,7 @@ ZTEST(modem_cellular_v2_registration, test_reported_on_change)
 		      CELLULAR_REGISTRATION_REGISTERED_ROAMING);
 }
 
-/* Each report is stored against its access technology */
+/* Reports are stored per access technology and events describe the combined status. */
 ZTEST(modem_cellular_v2_registration, test_access_technologies)
 {
 	boot_with_rf();
@@ -130,8 +130,18 @@ ZTEST(modem_cellular_v2_registration, test_access_technologies)
 	expect_status(CELLULAR_ACCESS_TECHNOLOGY_E_UTRAN, CELLULAR_REGISTRATION_NOT_REGISTERED);
 
 	report("+CGREG: 5\r");
-	expect_reg_event(CELLULAR_REGISTRATION_REGISTERED_ROAMING);
+	expect_no_reg_event();
 	expect_status(CELLULAR_ACCESS_TECHNOLOGY_UTRAN, CELLULAR_REGISTRATION_REGISTERED_ROAMING);
+
+	report("+CGREG: 0\r");
+	expect_no_reg_event();
+	expect_status(CELLULAR_ACCESS_TECHNOLOGY_UTRAN, CELLULAR_REGISTRATION_NOT_REGISTERED);
+
+	report("+CGREG: 5\r");
+	expect_no_reg_event();
+	report("+CREG: 0\r");
+	expect_reg_event(CELLULAR_REGISTRATION_REGISTERED_ROAMING);
+	expect_status(CELLULAR_ACCESS_TECHNOLOGY_GSM, CELLULAR_REGISTRATION_NOT_REGISTERED);
 }
 
 /* Disabling the LTE RF loses the registration, without the modem reporting it */
@@ -166,17 +176,25 @@ ZTEST(modem_cellular_v2_registration, test_forgotten_on_detach)
 	boot_with_rf();
 	report("+CREG: 1\r");
 	expect_reg_event(CELLULAR_REGISTRATION_REGISTERED_HOME);
-	registered(TEST_BACKEND_PIPE_DLCI1);
-	expect_reg_event(CELLULAR_REGISTRATION_REGISTERED_HOME);
+	report("+CEREG: 1\r");
+	expect_no_reg_event();
 
 	report("+CGEV: NW DETACH\r");
-	expect_reg_event(CELLULAR_REGISTRATION_NOT_REGISTERED);
+	expect_no_reg_event();
 	expect_status(CELLULAR_ACCESS_TECHNOLOGY_E_UTRAN, CELLULAR_REGISTRATION_NOT_REGISTERED);
 	expect_status(CELLULAR_ACCESS_TECHNOLOGY_GSM, CELLULAR_REGISTRATION_REGISTERED_HOME);
 
 	/* Nothing is reported when no packet domain registration was held */
 	report("+CGEV: ME DETACH\r");
 	expect_no_reg_event();
+
+	/* A detach can change the combined status to the surviving GSM registration. */
+	report("+CEREG: 1\r");
+	expect_no_reg_event();
+	report("+CREG: 5\r");
+	expect_no_reg_event();
+	report("+CGEV: NW DETACH\r");
+	expect_reg_event(CELLULAR_REGISTRATION_REGISTERED_ROAMING);
 }
 
 /* A detach leaves a status the modem reported as not registered, e.g. a denied attach */

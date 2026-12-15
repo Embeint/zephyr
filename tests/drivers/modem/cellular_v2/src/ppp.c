@@ -316,6 +316,10 @@ ZTEST(modem_cellular_v2_ppp, test_reregistration_keeps_call)
 {
 	link_up();
 
+	/* The combined registration stays HOME through the packet attachment changes. */
+	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CREG: 1\r");
+	expect_read(TEST_BACKEND_PIPE_DLCI1);
+
 	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CEREG: 1,2\r");
 	expect_state(core, TEST_BACKEND_STATE_DIALED);
 	registered(TEST_BACKEND_PIPE_DLCI1);

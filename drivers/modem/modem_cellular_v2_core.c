@@ -2409,15 +2409,36 @@ void modem_cellular_chat_on_modem_ready(struct modem_chat *chat, char **argv, ui
 	modem_cellular_delegate_event(user_data, MODEM_CELLULAR_EVENT_MODEM_READY);
 }
 
+/* PPP needs packet attachment changes even when the combined registration stays the same. */
+static void modem_cellular_notify_ppp_attachment(struct modem_cellular_data *data,
+						 enum cellular_registration_status status)
+{
+	struct cellular_evt_registration_status evt = {
+		.status = status,
+	};
+	struct modem_cellular_event_cb cb;
+
+	k_mutex_lock(&data->api_lock, K_FOREVER);
+	cb = data->ppp_cb;
+	k_mutex_unlock(&data->api_lock);
+
+	if ((cb.fn != NULL) && ((cb.mask & CELLULAR_EVENT_REGISTRATION_STATUS_CHANGED) != 0U)) {
+		cb.fn(data->dev, CELLULAR_EVENT_REGISTRATION_STATUS_CHANGED, &evt, cb.user_data);
+	}
+}
+
 /*
- * Registration reports arrive on the AT command channel, and are reported on change. The data
- * context is left to +CGEV, which reports a detach: losing registration alone, e.g. while
- * searching during a cell reselection, keeps the bearers.
+ * Report changes to the combined registration on the AT command channel. The data context
+ * is left to +CGEV: losing registration alone, e.g. during a cell reselection, keeps the
+ * bearers.
  */
 void modem_cellular_chat_on_cxreg(struct modem_chat *chat, char **argv, uint16_t argc,
 				  void *user_data)
 {
 	struct modem_cellular_data *data = user_data;
+	enum cellular_registration_status reported_prev = modem_cellular_registration_status(data);
+	bool was_attached = modem_cellular_is_attached(data);
+	enum cellular_registration_status reported;
 	enum cellular_registration_status status;
 	enum cellular_registration_status previous;
 
@@ -2430,7 +2451,13 @@ void modem_cellular_chat_on_cxreg(struct modem_chat *chat, char **argv, uint16_t
 	if (status != previous) {
 		/* Any cached serving cell belongs to the previous registration */
 		modem_cellular_invalidate_network_status(data);
-		modem_cellular_emit_reg_state(data, status);
+
+		reported = modem_cellular_registration_status(data);
+		if (reported != reported_prev) {
+			modem_cellular_emit_reg_state(data, reported);
+		} else if (was_attached != modem_cellular_is_attached(data)) {
+			modem_cellular_notify_ppp_attachment(data, reported);
+		}
 	}
 }
 
@@ -2450,14 +2477,20 @@ static bool modem_cellular_detach_status(enum cellular_registration_status *stat
  */
 static void modem_cellular_on_detach(struct modem_cellular_data *data)
 {
+	enum cellular_registration_status reported_prev = modem_cellular_registration_status(data);
 	bool gprs = modem_cellular_detach_status(&data->registration_status_gprs);
 	bool lte = modem_cellular_detach_status(&data->registration_status_lte);
 	bool nr = modem_cellular_detach_status(&data->registration_status_5g);
 
 	if (gprs || lte || nr) {
+		enum cellular_registration_status reported =
+			modem_cellular_registration_status(data);
+
 		/* Any cached serving cell belongs to the previous registration */
 		modem_cellular_invalidate_network_status(data);
-		modem_cellular_emit_reg_state(data, CELLULAR_REGISTRATION_NOT_REGISTERED);
+		if (reported != reported_prev) {
+			modem_cellular_emit_reg_state(data, reported);
+		}
 	}
 }
 
