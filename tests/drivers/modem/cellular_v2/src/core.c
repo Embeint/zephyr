@@ -562,6 +562,61 @@ ZTEST(modem_cellular_v2_core, test_suspend_when_idle)
 	expect_no_line(K_MSEC(100));
 }
 
+ZTEST(modem_cellular_v2_core, test_shutdown_waits_for_power_off)
+{
+	int64_t start;
+
+	modem_restart(modem_slow);
+	advance_to(modem_slow, BOOT_AT_READY);
+	start_suspend(modem_slow);
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SHUTDOWN_CMD);
+
+	start = k_uptime_get();
+	ok(TEST_BACKEND_PIPE_UART);
+	finish_suspend(modem_slow);
+	zassert_true(k_uptime_delta(&start) >= DT_PROP(DT_NODELABEL(modem_slow), shutdown_time_ms),
+		     "suspend completed before the configured shutdown time");
+}
+
+ZTEST(modem_cellular_v2_core, test_suspend_with_cmux_already_disconnected)
+{
+	struct modem_cellular_data *data = modem->data;
+	struct test_backend_line line;
+
+	modem_restart(modem);
+	advance_to(modem, BOOT_AT_READY);
+	flush_driver_events();
+
+	/* The CMUX is down and there is no disconnect callback to wait for. */
+	data->cmux.state = MODEM_CMUX_STATE_DISCONNECTED;
+	start_suspend(modem);
+
+	zassert_true(test_backend_wait_for_line(&line, K_MSEC(500)), "no shutdown command");
+	zassert_equal(TEST_BACKEND_PIPE_UART, line.pipe);
+	zassert_str_equal(MODEM_CELLULAR_TEST_SHUTDOWN_CMD, line.data);
+	ok(TEST_BACKEND_PIPE_UART);
+	finish_suspend(modem);
+}
+
+ZTEST(modem_cellular_v2_core, test_suspend_waits_for_cmux_disconnect_in_progress)
+{
+	struct modem_cellular_data *data = modem->data;
+
+	modem_restart(modem);
+	advance_to(modem, BOOT_AT_READY);
+	test_backend_cmux_disconnect_hold();
+	zassert_ok(modem_cmux_disconnect_async(&data->cmux));
+	zassert_true(test_backend_wait_for_cmux_disconnect(K_SECONDS(1)));
+
+	start_suspend(modem);
+	expect_no_line(K_MSEC(100));
+
+	test_backend_cmux_disconnect_finish();
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SHUTDOWN_CMD);
+	ok(TEST_BACKEND_PIPE_UART);
+	finish_suspend(modem);
+}
+
 /* Software shutdown failed, fall back to the power key */
 ZTEST(modem_cellular_v2_core, test_shutdown_script_failure)
 {

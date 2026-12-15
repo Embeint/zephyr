@@ -2044,8 +2044,18 @@ static void modem_cellular_cmux_disconnect_entry(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 
-	(void)modem_cmux_disconnect_async(&data->cmux);
-	modem_cellular_start_timer(data, MODEM_CELLULAR_CMUX_DISCONNECT_TIMEOUT);
+	if ((data->cmux.state == MODEM_CMUX_STATE_DISCONNECTING) ||
+	    (modem_cmux_disconnect_async(&data->cmux) == 0)) {
+		modem_cellular_start_timer(data, MODEM_CELLULAR_CMUX_DISCONNECT_TIMEOUT);
+		return;
+	}
+
+	if (data->cmux.state == MODEM_CMUX_STATE_DISCONNECTED) {
+		/* No disconnect callback will hand the UART back to chat. */
+		modem_cellular_detach_cmux(data);
+		data->cmd_pipe = data->uart_pipe;
+	}
+	modem_cellular_start_timer(data, K_NO_WAIT);
 }
 
 static enum smf_state_result modem_cellular_cmux_disconnect_run(void *obj)
@@ -2101,7 +2111,7 @@ static enum smf_state_result modem_cellular_run_shutdown_script_run(void *obj)
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 		(void)modem_pipe_close_async(data->uart_pipe);
 		data->cmd_pipe = NULL;
-		modem_cellular_set_state(data, STATE_IDLE);
+		modem_cellular_set_state(data, STATE_AWAIT_POWER_OFF);
 		return SMF_EVENT_HANDLED;
 
 	default:
