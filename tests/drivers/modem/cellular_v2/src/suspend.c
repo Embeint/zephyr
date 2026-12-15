@@ -150,17 +150,71 @@ ZTEST(modem_cellular_suspend, test_resume_from_recovery)
 
 ZTEST(modem_cellular_suspend, test_from_reset_pulse)
 {
-	suspend_from(BOOT_RESET_PULSE, false);
+	const struct gpio_dt_spec *reset_gpio = test_backend_reset_gpio(modem_slow);
+
+	modem_restart(modem_slow);
+	advance_to(modem_slow, BOOT_RESET_PULSE);
+	start_suspend(modem_slow);
+
+	zassert_equal(1, gpio_emul_output_get_dt(reset_gpio), "reset pulse cut short");
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SHUTDOWN_CMD);
+	ok(TEST_BACKEND_PIPE_UART);
+	finish_clean_suspend(modem_slow);
 }
 
 ZTEST(modem_cellular_suspend, test_from_reset_released)
 {
-	suspend_from(BOOT_RESET_RELEASED, false);
+	suspend_from(BOOT_RESET_RELEASED, true);
+}
+
+ZTEST(modem_cellular_suspend, test_from_reset_released_when_shutdown_fails)
+{
+	const struct gpio_dt_spec *power_gpio = test_backend_power_gpio(modem_slow);
+
+	modem_restart(modem_slow);
+	advance_to(modem_slow, BOOT_RESET_RELEASED);
+	start_suspend(modem_slow);
+
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SHUTDOWN_CMD);
+	respond_error(TEST_BACKEND_PIPE_UART);
+	expect_read(TEST_BACKEND_PIPE_UART);
+	flush_driver_events();
+	zassert_equal(0, gpio_emul_output_get_dt(power_gpio), "power toggled after uncertain boot");
+	finish_clean_suspend(modem_slow);
 }
 
 ZTEST(modem_cellular_suspend, test_from_power_key)
 {
-	suspend_from(BOOT_POWER_KEY, false);
+	const struct gpio_dt_spec *power_gpio = test_backend_power_gpio(modem_slow);
+
+	modem_restart(modem_slow);
+	advance_to(modem_slow, BOOT_POWER_KEY);
+	start_suspend(modem_slow);
+
+	zassert_equal(1, gpio_emul_output_get_dt(power_gpio), "power-on pulse cut short");
+	expect_gpio(power_gpio, 0);
+	expect_gpio(power_gpio, 1);
+	finish_clean_suspend(modem_slow);
+}
+
+ZTEST(modem_cellular_suspend, test_during_recovery_power_off_pulse)
+{
+	const struct gpio_dt_spec *power_gpio = test_backend_power_gpio(modem_slow);
+	int64_t start;
+
+	modem_restart(modem_slow);
+	advance_to(modem_slow, BOOT_CMUX_PENDING);
+	test_backend_cmux_connect_finish(false);
+	expect_gpio(power_gpio, 1);
+
+	start = k_uptime_get();
+	start_suspend(modem_slow);
+	zassert_equal(1, gpio_emul_output_get_dt(power_gpio), "power-off pulse cut short");
+	expect_gpio(power_gpio, 0);
+	finish_suspend(modem_slow);
+	zassert_true(k_uptime_delta(&start) >= DT_PROP(DT_NODELABEL(modem_slow), shutdown_time_ms),
+		     "suspend did not wait for power-off");
+	expect_stays_idle(modem_slow);
 }
 
 ZTEST(modem_cellular_suspend, test_from_uart_opened)

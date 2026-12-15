@@ -512,6 +512,7 @@ static void modem_cellular_idle_entry(void *obj)
 
 	data->recovery_count = 0;
 	data->power_on_skipped = false;
+	data->boot_power_confirmed = false;
 	data->suspend_pending = false;
 	data->cmux_connect_failed = false;
 	data->cmux_bus_opened = false;
@@ -646,6 +647,33 @@ static void modem_cellular_suspend_booted(struct modem_cellular_data *data)
 	}
 }
 
+static bool modem_cellular_power_state_known(struct modem_cellular_data *data)
+{
+	const struct modem_cellular_config *config = modem_cellular_config(data);
+
+	return data->boot_power_confirmed || modem_cellular_gpio_is_enabled(&config->status_gpio);
+}
+
+static void modem_cellular_suspend_after_startup(struct modem_cellular_data *data)
+{
+	const struct modem_cellular_config *config = modem_cellular_config(data);
+	const bool held_in_reset = modem_cellular_gpio_is_enabled(&config->reset_gpio) &&
+				   config->hold_reset_on_suspend;
+	const bool can_power_off = modem_cellular_gpio_is_enabled(&config->power_gpio) &&
+				   modem_cellular_power_state_known(data);
+
+	if (held_in_reset || can_power_off) {
+		modem_cellular_suspend_booted(data);
+	} else if ((data->chat.pipe == data->uart_pipe) &&
+		   (modem_cellular_scripts(data)->shutdown != NULL)) {
+		/* A modem that may have booted from reset can be stopped without a power toggle. */
+		data->cmd_pipe = data->uart_pipe;
+		modem_cellular_begin_shutdown(data);
+	} else {
+		modem_cellular_set_state(data, STATE_IDLE);
+	}
+}
+
 static void modem_cellular_reset_pulse_entry(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
@@ -655,6 +683,7 @@ static void modem_cellular_reset_pulse_entry(void *obj)
 		gpio_pin_set_dt(&config->wake_gpio, 0);
 	}
 
+	data->boot_power_confirmed = false;
 	modem_cellular_restore_baudrate(data);
 	gpio_pin_set_dt(&config->reset_gpio, 1);
 	modem_cellular_start_timer(data, K_MSEC(config->vendor->common->reset_pulse_duration_ms));
@@ -665,17 +694,20 @@ static enum smf_state_result modem_cellular_reset_pulse_run(void *obj)
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 	const struct modem_cellular_config *config = modem_cellular_config(data);
 
-	if (data->smf_event != MODEM_CELLULAR_EVENT_TIMEOUT) {
+	switch (data->smf_event) {
+	case MODEM_CELLULAR_EVENT_SUSPEND:
+		data->suspend_pending = true;
+		return SMF_EVENT_HANDLED;
+	case MODEM_CELLULAR_EVENT_TIMEOUT:
+		if (modem_cellular_gpio_is_enabled(&config->power_gpio)) {
+			modem_cellular_set_state(data, STATE_AWAIT_RESET);
+		} else {
+			modem_cellular_set_state(data, STATE_AWAIT_POWER_ON);
+		}
+		return SMF_EVENT_HANDLED;
+	default:
 		return SMF_EVENT_PROPAGATE;
 	}
-
-	if (modem_cellular_gpio_is_enabled(&config->power_gpio)) {
-		modem_cellular_set_state(data, STATE_AWAIT_RESET);
-	} else {
-		modem_cellular_set_state(data, STATE_AWAIT_POWER_ON);
-	}
-
-	return SMF_EVENT_HANDLED;
 }
 
 static void modem_cellular_reset_pulse_exit(void *obj)
@@ -705,14 +737,23 @@ static enum smf_state_result modem_cellular_await_reset_run(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 
-	if (data->smf_event != MODEM_CELLULAR_EVENT_TIMEOUT) {
+	switch (data->smf_event) {
+	case MODEM_CELLULAR_EVENT_SUSPEND:
+		data->suspend_pending = true;
+		return SMF_EVENT_HANDLED;
+	case MODEM_CELLULAR_EVENT_TIMEOUT:
+		if (data->suspend_pending) {
+			/* The first pulse of a power cycle already turned the modem off. */
+			modem_cellular_set_state(data, data->power_cycle ? STATE_IDLE
+								       : STATE_AWAIT_POWER_ON);
+		} else {
+			data->power_cycle = false;
+			modem_cellular_set_state(data, STATE_POWER_ON_PULSE);
+		}
+		return SMF_EVENT_HANDLED;
+	default:
 		return SMF_EVENT_PROPAGATE;
 	}
-
-	/* Only entered by modems with a power key */
-	data->power_cycle = false;
-	modem_cellular_set_state(data, STATE_POWER_ON_PULSE);
-	return SMF_EVENT_HANDLED;
 }
 
 static void modem_cellular_power_on_pulse_entry(void *obj)
@@ -729,17 +770,23 @@ static enum smf_state_result modem_cellular_power_on_pulse_run(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 
-	if (data->smf_event != MODEM_CELLULAR_EVENT_TIMEOUT) {
+	switch (data->smf_event) {
+	case MODEM_CELLULAR_EVENT_SUSPEND:
+		data->suspend_pending = true;
+		return SMF_EVENT_HANDLED;
+	case MODEM_CELLULAR_EVENT_TIMEOUT:
+		if (data->power_cycle) {
+			/* The pulse turned the modem off. Wait for it to settle. */
+			data->boot_power_confirmed = false;
+			modem_cellular_set_state(data, STATE_AWAIT_RESET);
+		} else {
+			data->boot_power_confirmed = true;
+			modem_cellular_set_state(data, STATE_AWAIT_POWER_ON);
+		}
+		return SMF_EVENT_HANDLED;
+	default:
 		return SMF_EVENT_PROPAGATE;
 	}
-
-	if (data->power_cycle) {
-		/* The pulse turned the modem off, wait for it before turning it back on */
-		modem_cellular_set_state(data, STATE_AWAIT_RESET);
-	} else {
-		modem_cellular_set_state(data, STATE_AWAIT_POWER_ON);
-	}
-	return SMF_EVENT_HANDLED;
 }
 
 static void modem_cellular_power_on_pulse_exit(void *obj)
@@ -774,11 +821,21 @@ static enum smf_state_result modem_cellular_await_power_on_run(void *obj)
 		modem_chat_attach(&data->chat, data->uart_pipe);
 		return SMF_EVENT_HANDLED;
 	case MODEM_CELLULAR_EVENT_MODEM_READY:
+		data->boot_power_confirmed = true;
+		__fallthrough;
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
-		modem_cellular_enter_at_state(data);
+		if (data->suspend_pending) {
+			modem_cellular_suspend_after_startup(data);
+		} else {
+			modem_cellular_enter_at_state(data);
+		}
 		return SMF_EVENT_HANDLED;
 	case MODEM_CELLULAR_EVENT_SUSPEND:
-		modem_cellular_suspend_booted(data);
+		if (data->suspend_pending || !data->boot_power_confirmed) {
+			data->suspend_pending = true;
+		} else {
+			modem_cellular_suspend_booted(data);
+		}
 		return SMF_EVENT_HANDLED;
 	default:
 		return SMF_EVENT_PROPAGATE;
@@ -883,6 +940,7 @@ static enum smf_state_result modem_cellular_run_init_script_run(void *obj)
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 		data->init_script_succeeded = true;
+		data->boot_power_confirmed = true;
 		/* The modem responded, so skipping the power-on pulse was right */
 		data->power_on_skipped = false;
 		__fallthrough;
@@ -2137,9 +2195,13 @@ static enum smf_state_result modem_cellular_run_shutdown_script_run(void *obj)
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
-		/* Fall back to the power key, if there is one */
+		/* Use the power key only when the modem's power state is known. */
 		data->cmd_pipe = NULL;
-		modem_cellular_begin_power_off_pulse(data);
+		if (modem_cellular_power_state_known(data)) {
+			modem_cellular_begin_power_off_pulse(data);
+		} else {
+			modem_cellular_set_state(data, STATE_IDLE);
+		}
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
