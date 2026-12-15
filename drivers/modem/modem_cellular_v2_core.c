@@ -155,18 +155,17 @@ enum modem_cellular_v2_core_state {
 static void modem_cellular_set_state(struct modem_cellular_data *data,
 				     enum modem_cellular_v2_core_state state);
 
-static void modem_cellular_delegate_event_ptr(struct modem_cellular_data *data,
-					      enum modem_cellular_event evt, const void *ptr);
-
 static void modem_cellular_delegate_event(struct modem_cellular_data *data,
 					  enum modem_cellular_event evt);
 
 static const struct modem_chat_script *
 modem_cellular_board_init_script(const struct modem_cellular_data *data);
 
-/* Level signals, run in this order once the queued events are handled */
+/* Level signals, run once queued events are handled */
 enum modem_cellular_signal {
-	/* The LTE RF requests changed, handled first so that a release is acted on before a
+	/* Script completions are drained with queued events before the control signals */
+	MODEM_CELLULAR_SIGNAL_SCRIPT_DONE,
+	/* The LTE RF requests changed, handled before PM so that a release is acted on before a
 	 * suspend that follows it
 	 */
 	MODEM_CELLULAR_SIGNAL_LTE_RF,
@@ -348,6 +347,21 @@ static int modem_cellular_close_bus(struct modem_cellular_data *data)
 	return ret;
 }
 
+static void modem_cellular_report_script_result(struct modem_cellular_data *data,
+						const struct modem_chat_script *script,
+						bool succeeded)
+{
+	/* Chat completions and script start failures both run on the modem workqueue. */
+	__ASSERT_NO_MSG(k_current_get() == modem_work_queue_thread_get());
+	if (script != data->script_running) {
+		LOG_DBG("Result dropped for a script the current state did not start");
+		return;
+	}
+
+	data->script_succeeded = succeeded;
+	modem_cellular_signal(data, MODEM_CELLULAR_SIGNAL_SCRIPT_DONE);
+}
+
 /*
  * Start @p script, recording it as the one whose result the current state waits for.
  * A script that cannot be started is reported as failed.
@@ -361,7 +375,7 @@ static void modem_cellular_run_script(struct modem_cellular_data *data,
 	ret = modem_chat_run_script_async(&data->chat, script);
 	if (ret < 0) {
 		LOG_ERR("Failed to start script %s (%d)", script->name, ret);
-		modem_cellular_delegate_event_ptr(data, MODEM_CELLULAR_EVENT_SCRIPT_FAILED, script);
+		modem_cellular_report_script_result(data, script, false);
 	}
 }
 
@@ -2311,21 +2325,14 @@ static void modem_cellular_set_state(struct modem_cellular_data *data,
 	data->timer_gen++;
 	(void)k_work_cancel_delayable(&data->timeout_work);
 	data->script_running = NULL;
+	atomic_clear_bit(&data->signals, MODEM_CELLULAR_SIGNAL_SCRIPT_DONE);
 	smf_set_state(&data->smf, &modem_cellular_states[state]);
 }
 
 static void modem_cellular_run_event(struct modem_cellular_data *data,
-				     enum modem_cellular_event evt, const void *ptr)
+				     enum modem_cellular_event evt)
 {
 	const struct smf_state *previous = smf_get_current_leaf_state(&data->smf);
-
-	/* Drop results of scripts the current state did not start */
-	if (((evt == MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS) ||
-	     (evt == MODEM_CELLULAR_EVENT_SCRIPT_FAILED)) &&
-	    (ptr != data->script_running)) {
-		LOG_DBG("script result dropped in %s", modem_cellular_current_state_name(data));
-		return;
-	}
 
 	LOG_DBG("event %s", (evt < ARRAY_SIZE(modem_cellular_event_names)) &&
 					    (modem_cellular_event_names[evt] != NULL)
@@ -2368,7 +2375,7 @@ static void modem_cellular_timeout_handler(struct k_work *item)
 		return;
 	}
 
-	modem_cellular_run_event(data, MODEM_CELLULAR_EVENT_TIMEOUT, NULL);
+	modem_cellular_run_event(data, MODEM_CELLULAR_EVENT_TIMEOUT);
 }
 
 static enum modem_cellular_event modem_cellular_signal_event(struct modem_cellular_data *data,
@@ -2393,30 +2400,44 @@ static void modem_cellular_event_dispatch_handler(struct k_work *item)
 {
 	struct modem_cellular_data *data =
 		CONTAINER_OF(item, struct modem_cellular_data, event_dispatch_work);
-	struct modem_cellular_event_pkg pkg;
-	atomic_val_t signals;
+	uint8_t event;
 
-	do {
-		while (k_msgq_get(&data->event_queue, &pkg, K_NO_WAIT) == 0) {
-			modem_cellular_run_event(data, pkg.event, pkg.ptr);
+	for (;;) {
+		while (k_msgq_get(&data->event_queue, &event, K_NO_WAIT) == 0) {
+			modem_cellular_run_event(data, event);
 		}
 
-		signals = atomic_clear(&data->signals);
-		for (int i = 0; i < MODEM_CELLULAR_SIGNAL_COUNT; i++) {
+		if (atomic_test_and_clear_bit(&data->signals, MODEM_CELLULAR_SIGNAL_SCRIPT_DONE)) {
+			enum modem_cellular_event result =
+				data->script_succeeded ? MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS
+						       : MODEM_CELLULAR_EVENT_SCRIPT_FAILED;
+
+			modem_cellular_run_event(data, result);
+			continue;
+		}
+
+		atomic_val_t signals = atomic_clear(&data->signals);
+
+		if (signals == 0) {
+			return;
+		}
+		for (int i = MODEM_CELLULAR_SIGNAL_LTE_RF; i < MODEM_CELLULAR_SIGNAL_COUNT; i++) {
 			if ((signals & BIT(i)) != 0) {
-				modem_cellular_run_event(data, modem_cellular_signal_event(data, i),
-							 NULL);
+				modem_cellular_run_event(
+					data, modem_cellular_signal_event(data, i));
 			}
 		}
-	} while (signals != 0);
+	}
 }
 
-static void modem_cellular_delegate_event_ptr(struct modem_cellular_data *data,
-					      enum modem_cellular_event evt, const void *ptr)
+static void modem_cellular_delegate_event(struct modem_cellular_data *data,
+					  enum modem_cellular_event evt)
 {
-	struct modem_cellular_event_pkg pkg = {.event = evt, .ptr = ptr};
+	uint8_t event = evt;
+	int ret = k_msgq_put(&data->event_queue, &event, K_NO_WAIT);
 
-	if (k_msgq_put(&data->event_queue, &pkg, K_NO_WAIT) < 0) {
+	__ASSERT(ret == 0, "Modem event queue full (event %d)", evt);
+	if (ret < 0) {
 		LOG_WRN("Event %d dropped", evt);
 		return;
 	}
@@ -2429,12 +2450,6 @@ static void modem_cellular_signal(struct modem_cellular_data *data,
 {
 	atomic_set_bit(&data->signals, signal);
 	modem_work_submit(&data->event_dispatch_work);
-}
-
-static void modem_cellular_delegate_event(struct modem_cellular_data *data,
-					  enum modem_cellular_event evt)
-{
-	modem_cellular_delegate_event_ptr(data, evt, NULL);
 }
 
 static void modem_cellular_cmux_handler(struct modem_cmux *cmux, enum modem_cmux_event event,
@@ -2467,11 +2482,8 @@ void modem_cellular_chat_callback_handler(struct modem_chat *chat,
 {
 	ARG_UNUSED(chat);
 
-	modem_cellular_delegate_event_ptr(user_data,
-					  (result == MODEM_CHAT_SCRIPT_RESULT_SUCCESS)
-						  ? MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS
-						  : MODEM_CELLULAR_EVENT_SCRIPT_FAILED,
-					  info->script);
+	modem_cellular_report_script_result(user_data, info->script,
+					    result == MODEM_CHAT_SCRIPT_RESULT_SUCCESS);
 }
 
 void modem_cellular_chat_on_modem_ready(struct modem_chat *chat, char **argv, uint16_t argc,
@@ -2808,7 +2820,6 @@ void modem_cellular_ztest_halt(const struct device *dev)
 {
 	struct modem_cellular_data *data = dev->data;
 	const struct modem_cellular_config *config = dev->config;
-	struct modem_cellular_event_pkg event;
 	struct k_work_sync sync;
 
 	k_work_cancel_delayable_sync(&data->timeout_work, &sync);
@@ -2838,8 +2849,7 @@ void modem_cellular_ztest_halt(const struct device *dev)
 	}
 
 	/* The timer runs the state machine directly, and may have queued events */
-	while (k_msgq_get(&data->event_queue, &event, K_NO_WAIT) == 0) {
-	}
+	k_msgq_purge(&data->event_queue);
 	atomic_clear(&data->signals);
 	k_work_cancel_sync(&data->event_dispatch_work, &sync);
 	k_work_cancel_delayable_sync(&data->timeout_work, &sync);

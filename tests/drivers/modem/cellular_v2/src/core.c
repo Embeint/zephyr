@@ -411,6 +411,34 @@ static void workqueue_block_handler(struct k_work *work)
 	(void)k_sem_take(&workqueue_release, K_FOREVER);
 }
 
+ZTEST(modem_cellular_v2_core, test_shutdown_completes_with_full_event_queue)
+{
+	static struct k_work block;
+	struct modem_cellular_data *data = modem->data;
+	uint32_t queued;
+
+	modem_restart(modem);
+	advance_to(modem, BOOT_AT_READY);
+	start_suspend(modem);
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SHUTDOWN_CMD);
+	flush_driver_events();
+
+	k_sem_reset(&workqueue_release);
+	k_work_init(&block, workqueue_block_handler);
+	zassert_equal(1, modem_work_submit(&block));
+
+	/* Queue chat receive work ahead of dispatch, then fill the edge event queue. */
+	ok(TEST_BACKEND_PIPE_UART);
+	for (size_t i = 0; i < ARRAY_SIZE(data->event_buf); i++) {
+		modem_cellular_chat_on_modem_ready(&data->chat, NULL, 0, data);
+	}
+	queued = k_msgq_num_used_get(&data->event_queue);
+	k_sem_give(&workqueue_release);
+
+	zassert_equal(ARRAY_SIZE(data->event_buf), queued);
+	finish_suspend(modem);
+}
+
 /* An open that completes after the startup time ran out, with its event queued behind the
  * timeout, does not restart the script started once the UART is reopened
  */

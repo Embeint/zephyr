@@ -88,6 +88,8 @@ struct modem_cellular_data {
 	uint8_t smf_event;
 	/* Chat script the current state started, NULL until it starts one */
 	const struct modem_chat_script *script_running;
+	/* Result latched by the modem workqueue until its script-done signal is handled */
+	bool script_succeeded;
 	const struct device *dev;
 	struct k_work_delayable timeout_work;
 	/* Moved on by every start of the timer and every transition, so that a timeout that
@@ -138,7 +140,7 @@ struct modem_cellular_data {
 	/* Event dispatcher, for the events in the queue and the level signals pending */
 	struct k_work event_dispatch_work;
 	struct k_msgq event_queue;
-	struct modem_cellular_event_pkg event_buf[8];
+	uint8_t event_buf[8];
 	atomic_t signals;
 	/* Whether the device is to be resumed, as last requested */
 	atomic_t pm_resume;
