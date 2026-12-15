@@ -467,8 +467,9 @@ static void modem_cellular_enter_recovery(struct modem_cellular_data *data)
 	if ((CONFIG_MODEM_CELLULAR_MAX_RECOVERIES != 0) &&
 	    (data->recovery_count >= CONFIG_MODEM_CELLULAR_MAX_RECOVERIES)) {
 		LOG_ERR("Recovery attempts exhausted (%u), suspending", data->recovery_count);
-		modem_cellular_stop_after_fault(data);
+		/* Stopping can enter IDLE and emit MODEM_SUSPENDED synchronously. */
 		modem_cellular_emit_failure(data, -EIO);
+		modem_cellular_stop_after_fault(data);
 		return;
 	}
 

@@ -173,7 +173,10 @@ enum cellular_event {
 	CELLULAR_EVENT_MODEM_SUSPENDED = BIT(4),
 	/** The data context used for the data call was reported activated or deactivated */
 	CELLULAR_EVENT_DATA_CONTEXT_CHANGED = BIT(5),
-	/** The modem could not be brought up, and has been powered down */
+	/**
+	 * The modem exhausted recovery attempts. Emitted before
+	 * @ref CELLULAR_EVENT_MODEM_SUSPENDED.
+	 */
 	CELLULAR_EVENT_MODEM_FAILED = BIT(6),
 	/** The SIM status was found after the modem started */
 	CELLULAR_EVENT_SIM_STATUS_CHANGED = BIT(7),
