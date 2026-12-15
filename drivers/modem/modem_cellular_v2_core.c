@@ -88,6 +88,8 @@ LOG_MODULE_REGISTER(modem_cellular, CONFIG_MODEM_LOG_LEVEL);
 
 /* Time for the modem to switch its UART into CMUX mode after the init script */
 #define MODEM_CELLULAR_CMUX_SWITCH_DELAY       K_MSEC(100)
+/* Time for the UART backend to finish closing after init */
+#define MODEM_CELLULAR_UART_CLOSE_TIMEOUT      K_SECONDS(2)
 /* Time for the modem to acknowledge a CMUX disconnect */
 #define MODEM_CELLULAR_CMUX_DISCONNECT_TIMEOUT K_SECONDS(2)
 /* Time between SIM status queries while the SIM is not ready */
@@ -334,8 +336,15 @@ static int modem_cellular_open_bus(struct modem_cellular_data *data)
 
 static int modem_cellular_close_bus(struct modem_cellular_data *data)
 {
+	int ret;
+
+	modem_chat_release(&data->chat);
 	modem_pipe_attach(data->uart_pipe, modem_cellular_bus_pipe_handler, data);
-	return modem_pipe_close_async(data->uart_pipe);
+	ret = modem_pipe_close_async(data->uart_pipe);
+	if (ret < 0) {
+		LOG_ERR("Failed to close bus (%d)", ret);
+	}
+	return ret;
 }
 
 /*
@@ -794,9 +803,8 @@ static enum smf_state_result modem_cellular_set_baudrate_run(void *obj)
 		LOG_DBG("no reply from modem, assuming baudrate is already set");
 		__fallthrough;
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
-		modem_chat_release(&data->chat);
 		if (modem_cellular_close_bus(data) < 0) {
-			modem_cellular_delegate_event(data, MODEM_CELLULAR_EVENT_BUS_ERROR);
+			modem_cellular_enter_recovery(data);
 		}
 		return SMF_EVENT_HANDLED;
 
@@ -835,6 +843,7 @@ static void modem_cellular_run_init_script_entry(void *obj)
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 	int ret;
 
+	data->init_script_succeeded = false;
 	ret = modem_cellular_open_bus(data);
 	if (ret < 0) {
 		LOG_ERR("Failed to open bus (%d)", ret);
@@ -857,19 +866,24 @@ static enum smf_state_result modem_cellular_run_init_script_run(void *obj)
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
+		data->init_script_succeeded = true;
 		/* The modem responded, so skipping the power-on pulse was right */
 		data->power_on_skipped = false;
-		modem_chat_release(&data->chat);
+		__fallthrough;
+	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
 		if (modem_cellular_close_bus(data) < 0) {
 			modem_cellular_enter_recovery(data);
+		} else {
+			modem_cellular_start_timer(data, MODEM_CELLULAR_UART_CLOSE_TIMEOUT);
 		}
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_BUS_CLOSED:
-		modem_cellular_set_state(data, STATE_CONNECT_CMUX);
-		return SMF_EVENT_HANDLED;
-
-	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
+		if (data->init_script_succeeded) {
+			modem_cellular_set_state(data, STATE_CONNECT_CMUX);
+			return SMF_EVENT_HANDLED;
+		}
+		__fallthrough;
 	case MODEM_CELLULAR_EVENT_BUS_ERROR:
 		if (data->power_on_skipped) {
 			/* The modem was assumed to be running, but it did not respond */
@@ -878,6 +892,11 @@ static enum smf_state_result modem_cellular_run_init_script_run(void *obj)
 		} else {
 			modem_cellular_enter_recovery(data);
 		}
+		return SMF_EVENT_HANDLED;
+
+	case MODEM_CELLULAR_EVENT_TIMEOUT:
+		LOG_WRN("Timed out closing bus after init");
+		modem_cellular_enter_recovery(data);
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_SUSPEND:

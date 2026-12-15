@@ -152,6 +152,8 @@ struct modem_cellular_data {
 	 * already powered, the init script then confirms it responds.
 	 */
 	bool power_on_skipped;
+	/* Init script result while waiting for the UART to close */
+	bool init_script_succeeded;
 	/* Set when suspension during the init script leaves the powered modem at the new
 	 * baudrate, which a resume must retain until the modem is power-cycled.
 	 */

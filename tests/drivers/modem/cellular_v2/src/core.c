@@ -315,12 +315,34 @@ ZTEST(modem_cellular_v2_core, test_uart_open_failure_recovers)
 
 ZTEST(modem_cellular_v2_core, test_uart_close_failure_recovers)
 {
+	static const enum boot_step steps[] = {BOOT_SET_BAUDRATE, BOOT_INIT};
+
+	for (size_t i = 0; i < ARRAY_SIZE(steps); i++) {
+		modem_restart(modem);
+		advance_to(modem, steps[i]);
+		test_backend_pipe_fail_next_close(TEST_BACKEND_PIPE_UART);
+		ok(TEST_BACKEND_PIPE_UART);
+
+		/* A failed UART close restarts the boot from either script. */
+		expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
+	}
+}
+
+ZTEST(modem_cellular_v2_core, test_init_failure_closes_uart_before_power_on)
+{
+	struct modem_cellular_data *data = modem->data;
+
 	modem_restart(modem);
 	advance_to(modem, BOOT_INIT);
-	test_backend_pipe_fail_next_close(TEST_BACKEND_PIPE_UART);
-	ok(TEST_BACKEND_PIPE_UART);
+	test_backend_pipe_close_hold(TEST_BACKEND_PIPE_UART);
+	respond_error(TEST_BACKEND_PIPE_UART);
 
-	/* The failed close after init enters recovery and starts boot again. */
+	zassert_true(test_backend_pipe_wait_for_close(TEST_BACKEND_PIPE_UART, K_MSEC(250)),
+		     "init failure did not close the UART");
+	zassert_is_null(data->chat.pipe);
+	expect_no_line(K_MSEC(50));
+
+	test_backend_pipe_close_finish(TEST_BACKEND_PIPE_UART);
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
 }
 

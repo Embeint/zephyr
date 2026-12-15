@@ -222,8 +222,8 @@ ZTEST(modem_cellular_gpio, test_toggle_on_recovery)
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_INIT_CMD);
 	respond_error(TEST_BACKEND_PIPE_UART);
 
-	expect_pulse(GPIO_ROLE_RESET, TEST_BACKEND_STATE_AT);
-	expect_pulse(GPIO_ROLE_POWER, TEST_BACKEND_STATE_AT);
+	expect_pulse(GPIO_ROLE_RESET, TEST_BACKEND_STATE_OFF);
+	expect_pulse(GPIO_ROLE_POWER, TEST_BACKEND_STATE_OFF);
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
 	expect_no_edge();
 }
@@ -301,10 +301,10 @@ ZTEST(modem_cellular_gpio, test_status_powered_unresponsive)
 	/* The status line was wrong, so power the modem on without the recovery backoff */
 	start = k_uptime_get();
 	respond_error(TEST_BACKEND_PIPE_UART);
-	expect_edge(GPIO_ROLE_POWER, 1, TEST_BACKEND_STATE_AT);
+	expect_edge(GPIO_ROLE_POWER, 1, TEST_BACKEND_STATE_OFF);
 	zassert_true(k_uptime_delta(&start) < CONFIG_MODEM_CELLULAR_RECOVERY_BACKOFF_MS,
 		     "recovery was entered");
-	expect_edge(GPIO_ROLE_POWER, 0, TEST_BACKEND_STATE_AT);
+	expect_edge(GPIO_ROLE_POWER, 0, TEST_BACKEND_STATE_OFF);
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
 	zassert_equal(modem_power_up_baudrate(modem_status), uart_baudrate(modem_status),
 		      "UART baudrate was not restored on power up");
