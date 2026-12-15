@@ -435,6 +435,44 @@ ZTEST(modem_cellular_v2_core, test_recovery_without_gpios_disconnects_cmux)
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_INIT_CMD);
 }
 
+ZTEST(modem_cellular_v2_core, test_recovery_ignores_stale_cmux_disconnected)
+{
+	struct modem_cellular_data *data = modem_no_power->data;
+	struct modem_cmux *cmux = &data->cmux;
+
+	modem_restart(modem_no_power);
+	advance_to(modem_no_power, BOOT_AT_READY);
+	test_backend_cmux_disconnect_hold();
+	test_backend_pipe_disconnect(TEST_BACKEND_PIPE_DLCI1);
+	zassert_true(test_backend_wait_for_cmux_disconnect(K_SECONDS(1)));
+
+	/* Deliver an old notification while the new disconnect awaits completion. */
+	cmux->config.callback(cmux, MODEM_CMUX_EVENT_DISCONNECTED, cmux->config.user_data);
+	expect_no_line(K_MSEC(100));
+
+	test_backend_cmux_disconnect_finish();
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
+	zassert_equal(1, test_backend_cmux_disconnects());
+}
+
+ZTEST(modem_cellular_v2_core, test_recovery_waits_for_cmux_disconnect_in_progress)
+{
+	struct modem_cellular_data *data = modem_no_power->data;
+
+	modem_restart(modem_no_power);
+	advance_to(modem_no_power, BOOT_AT_READY);
+	test_backend_cmux_disconnect_hold();
+	zassert_ok(modem_cmux_disconnect_async(&data->cmux));
+	zassert_true(test_backend_wait_for_cmux_disconnect(K_SECONDS(1)));
+
+	test_backend_pipe_disconnect(TEST_BACKEND_PIPE_DLCI1);
+	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_RECOVERY_BACKOFF_MS + 100));
+
+	test_backend_cmux_disconnect_finish();
+	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD);
+	zassert_equal(1, test_backend_cmux_disconnects());
+}
+
 /* A fault after the CMUX connects does not reset the recovery attempts */
 ZTEST(modem_cellular_v2_core, test_recovery_spent_after_cmux)
 {

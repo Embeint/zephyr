@@ -966,7 +966,8 @@ static void modem_cellular_recovery_cmux_disconnect_entry(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 
-	if (modem_cmux_disconnect_async(&data->cmux) == 0) {
+	if ((data->cmux.state == MODEM_CMUX_STATE_DISCONNECTING) ||
+	    (modem_cmux_disconnect_async(&data->cmux) == 0)) {
 		modem_cellular_start_timer(data, MODEM_CELLULAR_CMUX_DISCONNECT_TIMEOUT);
 	} else {
 		/* Not connected, so nothing to disconnect */
@@ -980,6 +981,11 @@ static enum smf_state_result modem_cellular_recovery_cmux_disconnect_run(void *o
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_CMUX_DISCONNECTED:
+		/* A queued notification may predate the current disconnect. */
+		if (data->cmux.state != MODEM_CMUX_STATE_DISCONNECTED) {
+			return SMF_EVENT_HANDLED;
+		}
+		__fallthrough;
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
 		modem_cellular_reboot_as_is(data);
 		return SMF_EVENT_HANDLED;

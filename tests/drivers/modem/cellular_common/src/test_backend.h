@@ -135,6 +135,11 @@ bool test_backend_wait_for_cmux_connect(k_timeout_t timeout);
  */
 void test_backend_cmux_connect_finish(bool connected);
 
+/* Hold an asynchronous disconnect until the test completes it. */
+void test_backend_cmux_disconnect_hold(void);
+bool test_backend_wait_for_cmux_disconnect(k_timeout_t timeout);
+void test_backend_cmux_disconnect_finish(void);
+
 /* Number of times the driver disconnected a connected CMUX since test_backend_reset() */
 int test_backend_cmux_disconnects(void);
 

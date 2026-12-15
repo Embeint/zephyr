@@ -126,6 +126,8 @@ K_MSGQ_DEFINE(line_msgq, sizeof(struct test_backend_line), 16, 4);
 static struct test_backend test_backends[] = {DT_INST_FOREACH_STATUS_OKAY(TEST_BACKEND_DEFINE)};
 static struct test_backend *active_backend;
 static bool cmux_connect_hold;
+static bool cmux_disconnect_hold;
+K_SEM_DEFINE(cmux_disconnect_started, 0, 1);
 static bool uart_init_fail;
 /* Set when a driver line was truncated or did not fit in the queue */
 static bool lines_lost;
@@ -280,6 +282,8 @@ void test_backend_reset(const struct device *modem)
 	k_msgq_purge(&line_msgq);
 	lines_lost = false;
 	cmux_connect_hold = false;
+	cmux_disconnect_hold = false;
+	k_sem_reset(&cmux_disconnect_started);
 	active_backend->cmux_connecting = false;
 	active_backend->cmux_connected = false;
 	atomic_clear(&active_backend->cmux_disconnects);
@@ -672,6 +676,7 @@ static void test_backend_cmux_settle(struct test_backend *tbackend, bool connect
 
 	tbackend->cmux_connecting = false;
 	tbackend->cmux_connected = connected;
+	cmux->state = connected ? MODEM_CMUX_STATE_CONNECTED : MODEM_CMUX_STATE_DISCONNECTED;
 
 	if (cmux->config.callback != NULL) {
 		cmux->config.callback(cmux, event, cmux->config.user_data);
@@ -708,6 +713,7 @@ int modem_cmux_connect(struct modem_cmux *cmux)
 	struct test_backend *tbackend = test_backend_from_cmux(cmux);
 
 	tbackend->cmux_connecting = true;
+	cmux->state = MODEM_CMUX_STATE_CONNECTING;
 	if (!cmux_connect_hold) {
 		test_backend_cmux_settle(tbackend, true);
 	}
@@ -720,21 +726,22 @@ int modem_cmux_connect_async(struct modem_cmux *cmux)
 	return modem_cmux_connect(cmux);
 }
 
+static void test_backend_cmux_finish_disconnect(struct test_backend *tbackend)
+{
+	atomic_inc(&tbackend->cmux_disconnects);
+	test_backend_cmux_settle(tbackend, false);
+}
+
 int modem_cmux_disconnect(struct modem_cmux *cmux)
 {
 	struct test_backend *tbackend = test_backend_from_cmux(cmux);
 
 	/* As the real CMUX, nothing is reported unless connected */
-	if (!tbackend->cmux_connected) {
+	if (cmux->state != MODEM_CMUX_STATE_CONNECTED) {
 		return -EALREADY;
 	}
 
-	tbackend->cmux_connected = false;
-	atomic_inc(&tbackend->cmux_disconnects);
-	if (cmux->config.callback != NULL) {
-		cmux->config.callback(cmux, MODEM_CMUX_EVENT_DISCONNECTED, cmux->config.user_data);
-	}
-
+	test_backend_cmux_finish_disconnect(tbackend);
 	return 0;
 }
 
@@ -745,7 +752,29 @@ int test_backend_cmux_disconnects(void)
 
 int modem_cmux_disconnect_async(struct modem_cmux *cmux)
 {
+	if (cmux_disconnect_hold && (cmux->state == MODEM_CMUX_STATE_CONNECTED)) {
+		cmux->state = MODEM_CMUX_STATE_DISCONNECTING;
+		k_sem_give(&cmux_disconnect_started);
+		return 0;
+	}
+
 	return modem_cmux_disconnect(cmux);
+}
+
+void test_backend_cmux_disconnect_hold(void)
+{
+	cmux_disconnect_hold = true;
+}
+
+bool test_backend_wait_for_cmux_disconnect(k_timeout_t timeout)
+{
+	return k_sem_take(&cmux_disconnect_started, timeout) == 0;
+}
+
+void test_backend_cmux_disconnect_finish(void)
+{
+	zassert_equal(MODEM_CMUX_STATE_DISCONNECTING, active_backend->cmux->state);
+	test_backend_cmux_finish_disconnect(active_backend);
 }
 
 void modem_cmux_release(struct modem_cmux *cmux)
@@ -778,6 +807,7 @@ void modem_cmux_release(struct modem_cmux *cmux)
 	}
 	modem_pipe_release(cmux->pipe);
 	cmux->pipe = NULL;
+	cmux->state = MODEM_CMUX_STATE_DISCONNECTED;
 }
 
 /* ------------------------------------------------------------------------- */
