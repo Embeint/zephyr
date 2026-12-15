@@ -379,7 +379,7 @@ static void modem_cellular_run_script(struct modem_cellular_data *data,
 	}
 }
 
-/* First state that talks to the modem over the UART */
+/* Apply a vendor-specific baudrate change before sending the rest of the init commands. */
 static void modem_cellular_enter_at_state(struct modem_cellular_data *data)
 {
 	const struct modem_cellular_config *config = modem_cellular_config(data);
@@ -398,12 +398,13 @@ static void modem_cellular_begin_power_off_pulse(struct modem_cellular_data *dat
 
 	(void)modem_pipe_close_async(data->uart_pipe);
 
-	/* The power key would turn on a modem the status GPIO shows is already off */
+	/* A power-key pulse would turn the modem back on if it is already off. */
 	if (modem_cellular_gpio_is_enabled(&config->power_gpio) &&
 	    (!modem_cellular_gpio_is_enabled(&config->status_gpio) ||
 	     modem_cellular_modem_is_powered(config))) {
 		modem_cellular_set_state(data, STATE_POWER_OFF_PULSE);
 	} else {
+		/* With no pulse needed or available, finish suspending. */
 		modem_cellular_set_state(data, STATE_IDLE);
 	}
 }
@@ -456,6 +457,7 @@ static void modem_cellular_emit_failure(struct modem_cellular_data *data, int re
 static void modem_cellular_stop_after_fault(struct modem_cellular_data *data)
 {
 	if (!data->cmux_connect_failed) {
+		/* With no known CMUX session to tear down, release the host-side resources. */
 		modem_cellular_set_state(data, STATE_IDLE);
 	} else if ((data->cmd_pipe != NULL) &&
 		   (data->cmux.state != MODEM_CMUX_STATE_DISCONNECTED)) {
@@ -529,12 +531,15 @@ static enum smf_state_result modem_cellular_idle_run(void *obj)
 		/* Starting over clears any failure */
 		data->failure_reason = 0;
 		if (config->autostarts || config->vendor->common->force_autostart) {
+			/* Let the modem boot on its own before sending commands. */
 			modem_cellular_set_state(data, STATE_AWAIT_POWER_ON);
 		} else if (modem_cellular_gpio_is_enabled(&config->reset_gpio) &&
 			   config->reset_on_resume) {
+			/* Start from a clean modem state when the board requires a reset. */
 			modem_cellular_set_state(data, STATE_RESET_PULSE);
 		} else if (modem_cellular_gpio_is_enabled(&config->power_gpio) &&
 			   !modem_cellular_modem_is_powered(config)) {
+			/* Use the power key only when the modem appears to be off. */
 			modem_cellular_set_state(data, STATE_POWER_ON_PULSE);
 		} else {
 			/* Pulsing the power key of a running modem would turn it off. The
@@ -670,6 +675,7 @@ static void modem_cellular_suspend_after_startup(struct modem_cellular_data *dat
 		data->cmd_pipe = data->uart_pipe;
 		modem_cellular_begin_shutdown(data);
 	} else {
+		/* With no safe way to power off, release the host-side resources. */
 		modem_cellular_set_state(data, STATE_IDLE);
 	}
 }
@@ -700,8 +706,10 @@ static enum smf_state_result modem_cellular_reset_pulse_run(void *obj)
 		return SMF_EVENT_HANDLED;
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
 		if (modem_cellular_gpio_is_enabled(&config->power_gpio)) {
+			/* Allow reset to settle before pulsing the power key. */
 			modem_cellular_set_state(data, STATE_AWAIT_RESET);
 		} else {
+			/* With no power key, wait for startup after releasing reset. */
 			modem_cellular_set_state(data, STATE_AWAIT_POWER_ON);
 		}
 		return SMF_EVENT_HANDLED;
@@ -743,10 +751,13 @@ static enum smf_state_result modem_cellular_await_reset_run(void *obj)
 		return SMF_EVENT_HANDLED;
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
 		if (data->suspend_pending) {
-			/* The first pulse of a power cycle already turned the modem off. */
+			/* A power cycle already turned it off. After reset, wait for startup
+			 * so the shutdown path can determine how to stop it safely.
+			 */
 			modem_cellular_set_state(data, data->power_cycle ? STATE_IDLE
 								       : STATE_AWAIT_POWER_ON);
 		} else {
+			/* Power on now that the reset or power-off delay has elapsed. */
 			data->power_cycle = false;
 			modem_cellular_set_state(data, STATE_POWER_ON_PULSE);
 		}
@@ -780,6 +791,7 @@ static enum smf_state_result modem_cellular_power_on_pulse_run(void *obj)
 			data->boot_power_confirmed = false;
 			modem_cellular_set_state(data, STATE_AWAIT_RESET);
 		} else {
+			/* Give the modem time to boot before issuing AT commands. */
 			data->boot_power_confirmed = true;
 			modem_cellular_set_state(data, STATE_AWAIT_POWER_ON);
 		}
@@ -825,8 +837,10 @@ static enum smf_state_result modem_cellular_await_power_on_run(void *obj)
 		__fallthrough;
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
 		if (data->suspend_pending) {
+			/* Resolve the pending suspend before starting AT initialization. */
 			modem_cellular_suspend_after_startup(data);
 		} else {
+			/* Probe with AT commands even if no ready notification arrived. */
 			modem_cellular_enter_at_state(data);
 		}
 		return SMF_EVENT_HANDLED;
@@ -954,6 +968,7 @@ static enum smf_state_result modem_cellular_run_init_script_run(void *obj)
 
 	case MODEM_CELLULAR_EVENT_BUS_CLOSED:
 		if (data->init_script_succeeded) {
+			/* Init selected CMUX mode, and the UART can now be reopened for it. */
 			modem_cellular_set_state(data, STATE_CONNECT_CMUX);
 			return SMF_EVENT_HANDLED;
 		}
@@ -1031,6 +1046,7 @@ static enum smf_state_result modem_cellular_recovery_run(void *obj)
 
 		if (modem_cellular_gpio_is_enabled(&config->reset_gpio) &&
 		    config->reset_on_recovery) {
+			/* Reset gives recovery a fresh modem state without a power cycle. */
 			modem_cellular_detach_cmux(data);
 			modem_cellular_set_state(data, STATE_RESET_PULSE);
 		} else if (modem_cellular_gpio_is_enabled(&config->power_gpio)) {
@@ -1140,8 +1156,10 @@ static enum smf_state_result modem_cellular_connect_cmux_run(void *obj)
 
 	case MODEM_CELLULAR_EVENT_CMUX_CONNECTED:
 		if (data->suspend_pending) {
+			/* Return the UART to AT mode for shutdown without opening DLCI1. */
 			modem_cellular_set_state(data, STATE_CMUX_DISCONNECT);
 		} else {
+			/* Open the channel that carries AT commands in CMUX mode. */
 			modem_cellular_set_state(data, STATE_OPEN_DLCI1);
 		}
 		return SMF_EVENT_HANDLED;
@@ -1194,6 +1212,7 @@ static enum smf_state_result modem_cellular_cmux_connected_run(void *obj)
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SUSPEND:
+		/* Leave CMUX so the shutdown script can use the UART directly. */
 		modem_cellular_set_state(data, STATE_CMUX_DISCONNECT);
 		return SMF_EVENT_HANDLED;
 
@@ -1243,6 +1262,7 @@ static void modem_cellular_open_dlci1_entry(void *obj)
 
 static void modem_cellular_dlci_setup_complete(struct modem_cellular_data *data)
 {
+	/* Some modems need reports enabled separately on the new AT channel. */
 	modem_cellular_set_state(data, STATE_ENABLE_REPORTS);
 }
 
@@ -1265,6 +1285,7 @@ static enum smf_state_result modem_cellular_open_dlci1_run(void *obj)
 	modem_chat_attach(&data->chat, data->cmd_pipe);
 
 	if (modem_cellular_scripts(data)->dlci_setup != NULL) {
+		/* Apply vendor-specific channel settings before enabling reports. */
 		modem_cellular_set_state(data, STATE_RUN_DLCI_SETUP);
 	} else {
 		modem_cellular_dlci_setup_complete(data);
@@ -1378,6 +1399,7 @@ static enum smf_state_result modem_cellular_enable_reports_run(void *obj)
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
+		/* SIM polling can proceed without unsolicited reports. */
 		LOG_WRN("Failed to enable reports");
 		__fallthrough;
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
@@ -1499,6 +1521,7 @@ static void modem_cellular_sim_complete(struct modem_cellular_data *data,
 		LOG_WRN("SIM status %d", status);
 	}
 	modem_cellular_emit_event(data, CELLULAR_EVENT_SIM_STATUS_CHANGED, &evt);
+	/* Finish any board-specific setup before acting on LTE RF requests. */
 	modem_cellular_set_state(data, modem_cellular_board_init_script(data) != NULL
 					       ? STATE_RUN_BOARD_INIT
 					       : STATE_LTE_RF_OFF);
@@ -1528,6 +1551,7 @@ static enum smf_state_result modem_cellular_await_sim_run(void *obj)
 		if (data->sim_status_known) {
 			if ((data->sim_status == CELLULAR_SIM_STATUS_READY) &&
 			    (modem_cellular_scripts(data)->sim_ready != NULL)) {
+				/* The vendor's SIM-dependent commands can now run. */
 				modem_cellular_set_state(data, STATE_RUN_SIM_READY);
 			} else {
 				modem_cellular_sim_complete(data, data->sim_status);
@@ -1537,8 +1561,10 @@ static enum smf_state_result modem_cellular_await_sim_run(void *obj)
 			data->script_running = NULL;
 			modem_cellular_start_timer(data, MODEM_CELLULAR_SIM_POLL_INTERVAL);
 		} else if (data->at_response_seen) {
+			/* An unready SIM need not block setup while the AT channel responds. */
 			modem_cellular_sim_complete(data, CELLULAR_SIM_STATUS_TIMEOUT);
 		} else {
+			/* Without any AT response, treat the timeout as a modem fault. */
 			LOG_WRN("AT channel unresponsive");
 			/* The modem may still be in CMUX mode. */
 			data->cmux_connect_failed = true;
@@ -1692,7 +1718,7 @@ static enum smf_state_result modem_cellular_ready_run(void *obj)
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SUSPEND:
-		/* A running script is let complete, the LTE RF settling, which acts on it */
+		/* Let an active script finish so shutdown uses the resulting LTE RF state. */
 		data->suspend_pending = true;
 		if (data->script_running == NULL) {
 			modem_cellular_ready_suspend(data);
@@ -1757,6 +1783,7 @@ static enum smf_state_result modem_cellular_periodic_run(struct modem_cellular_d
 
 	case MODEM_CELLULAR_EVENT_PERIODIC_RESUMED:
 		if (data->periodic_skipped) {
+			/* Run the check that came due during the pause. */
 			data->periodic_skipped = false;
 			modem_cellular_set_state(data, STATE_RUN_PERIODIC);
 		} else {
@@ -1814,6 +1841,7 @@ static enum smf_state_result modem_cellular_lte_rf_off_run(void *obj)
 	if (start) {
 		data->lte_rf_enable_failed = false;
 		data->lte_rf_enable_retries_left = CONFIG_MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES;
+		/* Apply a custom APN while LTE RF is still off. */
 		modem_cellular_set_state(data, modem_cellular_config(data)->use_default_pdp_context
 						       ? STATE_LTE_RF_ENABLE
 						       : STATE_CONFIGURE_APN);
@@ -1847,6 +1875,7 @@ static void modem_cellular_lte_rf_stop_enable(struct modem_cellular_data *data)
 	if (data->suspend_pending) {
 		modem_cellular_ready_suspend(data);
 	} else {
+		/* Settle with LTE RF off so a new request can start a fresh attempt. */
 		modem_cellular_set_state(data, STATE_LTE_RF_OFF);
 	}
 }
@@ -1888,6 +1917,7 @@ static enum smf_state_result modem_cellular_configure_apn_run(void *obj)
 			/* The LTE RF is still disabled, so there is no point enabling it */
 			modem_cellular_lte_rf_stop_enable(data);
 		} else {
+			/* The APN is in place and the original request still needs LTE RF. */
 			modem_cellular_set_state(data, STATE_LTE_RF_ENABLE);
 		}
 		return SMF_EVENT_HANDLED;
@@ -1946,6 +1976,7 @@ static enum smf_state_result modem_cellular_lte_rf_enable_run(void *obj)
 
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
 		if (modem_cellular_lte_rf_attempt_current(data)) {
+			/* Re-enter to rerun the enable script for the same request. */
 			modem_cellular_set_state(data, STATE_LTE_RF_ENABLE);
 		} else {
 			modem_cellular_lte_rf_stop_enable(data);
@@ -2044,6 +2075,7 @@ static enum smf_state_result modem_cellular_run_periodic_run(void *obj)
 			modem_cellular_enter_recovery(data);
 			return SMF_EVENT_HANDLED;
 		}
+		/* Resume normal operation while failures are below the recovery threshold. */
 		modem_cellular_schedule_periodic(data);
 		modem_cellular_set_state(data, modem_cellular_lte_rf_settled_state(data));
 		return SMF_EVENT_HANDLED;
@@ -2072,8 +2104,10 @@ static enum smf_state_result modem_cellular_lte_rf_disable_run(void *obj)
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 		if (data->suspend_pending) {
+			/* The modem has detached, so shutdown can continue. */
 			modem_cellular_set_state(data, STATE_CMUX_DISCONNECT);
 		} else {
+			/* Keep the command channel available for the next LTE RF request. */
 			modem_cellular_set_state(data, STATE_LTE_RF_OFF);
 		}
 		return SMF_EVENT_HANDLED;
@@ -2081,6 +2115,7 @@ static enum smf_state_result modem_cellular_lte_rf_disable_run(void *obj)
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
 		LOG_WRN("LTE RF disable failed");
 		if (data->suspend_pending) {
+			/* Finish powering down even if graceful network detach failed. */
 			modem_cellular_set_state(data, STATE_CMUX_DISCONNECT);
 			return SMF_EVENT_HANDLED;
 		}
@@ -2195,11 +2230,11 @@ static enum smf_state_result modem_cellular_run_shutdown_script_run(void *obj)
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
-		/* Use the power key only when the modem's power state is known. */
 		data->cmd_pipe = NULL;
 		if (modem_cellular_power_state_known(data)) {
 			modem_cellular_begin_power_off_pulse(data);
 		} else {
+			/* A blind power-key pulse could start a modem that already shut down. */
 			modem_cellular_set_state(data, STATE_IDLE);
 		}
 		return SMF_EVENT_HANDLED;
