@@ -82,6 +82,7 @@ LOG_MODULE_REGISTER(modem_cellular, CONFIG_MODEM_LOG_LEVEL);
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "modem_cellular_common.h"
 #include "modem_workqueue.h"
@@ -1240,7 +1241,7 @@ static void modem_cellular_chat_on_cmee_error(struct modem_chat *chat, char **ar
 {
 	modem_cellular_chat_on_at_response(chat, argv, argc, user_data);
 
-	LOG_WRN("Failed to enable +CME ERROR codes, SIM errors cannot be told apart");
+	LOG_WRN("Failed to enable numeric +CME ERROR codes");
 }
 
 static void modem_cellular_chat_on_cereg_error(struct modem_chat *chat, char **argv,
@@ -1276,9 +1277,9 @@ MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cgerep_matches,
 
 /*
  * Reports are enabled per channel on some modems, so they are enabled on the AT command
- * channel once it is set up. Numeric +CME ERROR codes come first, as the SIM status is read
- * from them, and so that the commands after report why they fail. <n> 3 reports the access
- * technology along with the registration status, and the EMM cause when registration fails.
+ * channel once it is set up. Request numeric +CME ERROR codes first so failures of later
+ * commands carry an error code. <n> 3 reports the access technology along with the registration
+ * status, and the EMM cause when registration fails.
  */
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(
 	modem_cellular_enable_reports_script_cmds,
@@ -1358,17 +1359,23 @@ static void modem_cellular_chat_on_cpin(struct modem_chat *chat, char **argv, ui
 	data->sim_status_known = true;
 }
 
-/* 3GPP TS 27.007 numeric +CME ERROR codes for the SIM */
-#define MODEM_CELLULAR_CME_SIM_NOT_INSERTED 10
-#define MODEM_CELLULAR_CME_SIM_PIN_REQUIRED 11
-#define MODEM_CELLULAR_CME_SIM_PUK_REQUIRED 12
-#define MODEM_CELLULAR_CME_SIM_FAILURE      13
-#define MODEM_CELLULAR_CME_SIM_WRONG        15
-
 static void modem_cellular_chat_on_cme_error(struct modem_chat *chat, char **argv,
 					     uint16_t argc, void *user_data)
 {
+	/* 3GPP TS 27.007 numeric and verbose forms of persistent SIM errors */
+	static const struct {
+		uint8_t code;
+		const char *text;
+		enum cellular_sim_status status;
+	} sim_errors[] = {
+		{10, "SIM not inserted", CELLULAR_SIM_STATUS_NOT_INSERTED},
+		{11, "SIM PIN required", CELLULAR_SIM_STATUS_PIN_REQUIRED},
+		{12, "SIM PUK required", CELLULAR_SIM_STATUS_PUK_REQUIRED},
+		{13, "SIM failure", CELLULAR_SIM_STATUS_FAILURE},
+		{15, "SIM wrong", CELLULAR_SIM_STATUS_FAILURE},
+	};
 	struct modem_cellular_data *data = user_data;
+	long code;
 
 	ARG_UNUSED(chat);
 
@@ -1377,24 +1384,17 @@ static void modem_cellular_chat_on_cme_error(struct modem_chat *chat, char **arg
 		return;
 	}
 
-	switch (strtol(argv[1], NULL, 10)) {
-	case MODEM_CELLULAR_CME_SIM_NOT_INSERTED:
-		data->sim_status = CELLULAR_SIM_STATUS_NOT_INSERTED;
-		break;
-	case MODEM_CELLULAR_CME_SIM_PIN_REQUIRED:
-		data->sim_status = CELLULAR_SIM_STATUS_PIN_REQUIRED;
-		break;
-	case MODEM_CELLULAR_CME_SIM_PUK_REQUIRED:
-		data->sim_status = CELLULAR_SIM_STATUS_PUK_REQUIRED;
-		break;
-	case MODEM_CELLULAR_CME_SIM_FAILURE:
-	case MODEM_CELLULAR_CME_SIM_WRONG:
-		data->sim_status = CELLULAR_SIM_STATUS_FAILURE;
-		break;
-	default:
-		return;
+	code = strtol(argv[1], NULL, 10);
+	for (size_t i = 0; i < ARRAY_SIZE(sim_errors); i++) {
+		const char *text = sim_errors[i].text;
+
+		if ((code == sim_errors[i].code) ||
+		    (strncasecmp(argv[1], text, strlen(text) + 1U) == 0)) {
+			data->sim_status = sim_errors[i].status;
+			data->sim_status_known = true;
+			return;
+		}
 	}
-	data->sim_status_known = true;
 }
 
 /*

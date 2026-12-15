@@ -165,6 +165,11 @@ ZTEST(modem_cellular_v2_sim, test_errors_reported)
 		{"+CME ERROR: 12\r", CELLULAR_SIM_STATUS_PUK_REQUIRED},
 		{"+CME ERROR: 13\r", CELLULAR_SIM_STATUS_FAILURE},
 		{"+CME ERROR: 15\r", CELLULAR_SIM_STATUS_FAILURE},
+		{"+CME ERROR: SIM not inserted\r", CELLULAR_SIM_STATUS_NOT_INSERTED},
+		{"+CME ERROR: SIM PIN required\r", CELLULAR_SIM_STATUS_PIN_REQUIRED},
+		{"+CME ERROR: SIM PUK required\r", CELLULAR_SIM_STATUS_PUK_REQUIRED},
+		{"+CME ERROR: SIM failure\r", CELLULAR_SIM_STATUS_FAILURE},
+		{"+CME ERROR: SIM wrong\r", CELLULAR_SIM_STATUS_FAILURE},
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
@@ -179,6 +184,27 @@ ZTEST(modem_cellular_v2_sim, test_errors_reported)
 
 	expect_modem_ready(modem);
 	zassert_equal(0, atomic_get(&modem_failures), "modem failure reported");
+}
+
+/* The modem can keep reporting verbose errors if it rejects numeric mode. */
+ZTEST(modem_cellular_v2_sim, test_verbose_errors_when_numeric_mode_rejected)
+{
+	modem_restart(modem);
+	advance_to(modem, BOOT_REPORTS);
+	respond_error(TEST_BACKEND_PIPE_DLCI1);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, TEST_CEREG_CMD);
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, TEST_CGEREP_CMD);
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, TEST_CPIN_CMD);
+
+	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CME ERROR: SIM busy\r");
+	expect_line(TEST_BACKEND_PIPE_DLCI1, TEST_CPIN_CMD);
+	expect_no_sim_event();
+
+	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CME ERROR: sim not inserted\r");
+	expect_sim_event(CELLULAR_SIM_STATUS_NOT_INSERTED);
+	expect_modem_ready(modem);
 }
 
 /* Answers that may still change are retried at the poll interval until the SIM is ready */
