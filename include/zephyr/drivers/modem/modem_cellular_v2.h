@@ -325,9 +325,13 @@ int modem_cellular_ppp_pm_action(const struct device *dev, enum pm_device_action
  * @ref CELLULAR_EVENT_LTE_RF_ENABLE_FAILED. Requests remain held. Release all requests and make
  * a new request to try again while the modem stays powered.
  *
+ * Cellular event callbacks run on the modem workqueue. Defer LTE RF requests and synchronous
+ * runtime PM reference acquisition for the modem or its PPP device to a different thread.
+ *
  * @param dev Cellular device created with @ref MODEM_CELLULAR_DEFINE_INSTANCE(). Must not be NULL.
  *
  * @retval 0 Request held. LTE RF enable is attempted once the modem is ready for commands.
+ * @retval -EDEADLK A request from the modem workqueue could block its own completion.
  * @retval -ENODATA No APN is available for the data context.
  * @retval <0 The modem could not be resumed, see pm_device_runtime_get().
  *

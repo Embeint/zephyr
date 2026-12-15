@@ -84,6 +84,36 @@ ZTEST(modem_cellular_v2_lte_rf, test_off_until_requested)
 	expect_no_line(K_MSEC(100));
 }
 
+K_MSGQ_DEFINE(callback_request_results, sizeof(int), 1, 4);
+
+static void request_rf_on_suspend(const struct device *dev, enum cellular_event event,
+				  const void *payload, void *user_data)
+{
+	int ret;
+
+	ARG_UNUSED(event);
+	ARG_UNUSED(payload);
+	ARG_UNUSED(user_data);
+
+	ret = modem_cellular_lte_rf_request(dev);
+	(void)k_msgq_put(&callback_request_results, &ret, K_NO_WAIT);
+}
+
+ZTEST(modem_cellular_v2_lte_rf, test_request_rejected_from_suspend_callback)
+{
+	int ret;
+
+	boot_to_ready();
+	k_msgq_purge(&callback_request_results);
+	zassert_ok(cellular_set_callback(modem, CELLULAR_EVENT_MODEM_SUSPENDED,
+					 request_rf_on_suspend, NULL));
+
+	suspend_and_shutdown(modem);
+	zassert_ok(k_msgq_get(&callback_request_results, &ret, K_SECONDS(1)));
+	zassert_equal(-EDEADLK, ret);
+	zassert_equal(-EALREADY, modem_cellular_lte_rf_release(modem));
+}
+
 /* The LTE RF stays enabled until the last request is released */
 ZTEST(modem_cellular_v2_lte_rf, test_requests_counted)
 {

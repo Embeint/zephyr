@@ -2618,6 +2618,11 @@ int modem_cellular_lte_rf_request(const struct device *dev)
 	struct modem_cellular_data *data = dev->data;
 	int ret;
 
+	/* A runtime PM get may wait for a suspend that needs this workqueue. */
+	if (k_current_get() == modem_work_queue_thread_get()) {
+		return -EDEADLK;
+	}
+
 	/* Checked again under the lock, but first so that the modem is not powered up for a
 	 * request that fails
 	 */
