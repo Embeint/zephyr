@@ -59,6 +59,7 @@ struct modem_cellular_data {
 	uint8_t chat_receive_buf[CONFIG_MODEM_CELLULAR_CHAT_BUFFER_SIZE];
 	uint8_t *chat_argv[32];
 	uint8_t recovery_count;
+	uint8_t board_init_failures;
 	struct modem_chat_script board_init_script;
 
 	/* Status */

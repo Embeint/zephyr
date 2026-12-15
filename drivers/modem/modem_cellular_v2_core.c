@@ -431,10 +431,14 @@ static void modem_cellular_emit_failure(struct modem_cellular_data *data, int re
 /* Power off a modem left running by a fault, or leave one that cannot be reached as it is */
 static void modem_cellular_stop_after_fault(struct modem_cellular_data *data)
 {
-	if (data->cmux_connect_failed) {
-		modem_cellular_power_off_after_cmux(data);
-	} else {
+	if (!data->cmux_connect_failed) {
 		modem_cellular_set_state(data, STATE_IDLE);
+	} else if ((data->cmd_pipe != NULL) &&
+		   (data->cmux.state != MODEM_CMUX_STATE_DISCONNECTED)) {
+		/* Leave CMUX mode before shutting down over the UART. */
+		modem_cellular_set_state(data, STATE_CMUX_DISCONNECT);
+	} else {
+		modem_cellular_power_off_after_cmux(data);
 	}
 }
 
@@ -951,7 +955,7 @@ static enum smf_state_result modem_cellular_recovery_run(void *obj)
 
 	case MODEM_CELLULAR_EVENT_SUSPEND:
 		if (data->cmux_connect_failed) {
-			modem_cellular_power_off_after_cmux(data);
+			modem_cellular_stop_after_fault(data);
 			return SMF_EVENT_HANDLED;
 		}
 		/* An unresponsive modem is left as it is */
@@ -1505,8 +1509,7 @@ static void modem_cellular_run_board_init_entry(void *obj)
 	data->board_init_script = *script;
 	modem_chat_script_set_callback(&data->board_init_script,
 				       modem_cellular_chat_callback_handler);
-	/* Failures of the periodic script before a recovery or suspend do not count */
-	data->script_failure_counter = 0;
+	data->board_init_failures = 0;
 	modem_cellular_start_timer(data, MODEM_CELLULAR_BOARD_INIT_DELAY);
 }
 
@@ -1520,23 +1523,20 @@ static enum smf_state_result modem_cellular_run_board_init_run(void *obj)
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
-		data->script_failure_counter = 0;
 		modem_cellular_set_state(data, STATE_LTE_RF_OFF);
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
-		if (data->script_failure_counter < UINT8_MAX) {
-			data->script_failure_counter++;
-		}
-		if (data->script_failure_counter >= CONFIG_MODEM_CELLULAR_MAX_SCRIPT_FAILURES) {
-			LOG_ERR("Board init script failed %u times, suspending",
-				data->script_failure_counter);
-			data->script_failure_counter = 0;
-			modem_cellular_set_state(data, STATE_CMUX_DISCONNECT);
-			modem_cellular_emit_failure(data, -EIO);
+		data->board_init_failures++;
+		if (data->board_init_failures >= CONFIG_MODEM_CELLULAR_MAX_SCRIPT_FAILURES) {
+			LOG_WRN("Board init script failed %u times, recovering",
+				data->board_init_failures);
+			/* Recovery must account for the modem still being in CMUX mode. */
+			data->cmux_connect_failed = true;
+			modem_cellular_enter_recovery(data);
 		} else {
-			modem_cellular_start_timer(
-				data, K_MSEC(CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS));
+			data->script_running = NULL;
+			modem_cellular_start_timer(data, MODEM_CELLULAR_BOARD_INIT_DELAY);
 		}
 		return SMF_EVENT_HANDLED;
 

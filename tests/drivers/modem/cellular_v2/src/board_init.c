@@ -15,6 +15,7 @@
 
 #define BOARD_INIT_CMD_1 "AT+BOARDINIT=1"
 #define BOARD_INIT_CMD_2 "AT+BOARDINIT=2"
+#define BOARD_INIT_DELAY_MS 200
 
 static const struct device *const modem_board_init =
 	DEVICE_DT_GET(DT_NODELABEL(modem_board_init));
@@ -95,10 +96,11 @@ ZTEST(modem_cellular_board_init, test_ready_after_script)
 	zassert_ok(cellular_set_callback(modem_board_init, 0, NULL, NULL));
 }
 
-/* A failed script is run again from the start after the periodic interval */
+/* A failed script is run again from the start after the board-init delay. */
 ZTEST(modem_cellular_board_init, test_retried)
 {
 	int64_t start;
+	int64_t elapsed;
 
 	boot_to_board_init();
 	expect_line(TEST_BACKEND_PIPE_DLCI1, BOARD_INIT_CMD_1);
@@ -107,10 +109,15 @@ ZTEST(modem_cellular_board_init, test_retried)
 
 	start = k_uptime_get();
 	respond_error(TEST_BACKEND_PIPE_DLCI1);
-	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS / 2));
-	run_board_init();
-	zassert_true(k_uptime_delta(&start) >= CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS,
-		     "retried before the periodic interval");
+	expect_no_line(K_MSEC(BOARD_INIT_DELAY_MS / 2));
+	expect_line(TEST_BACKEND_PIPE_DLCI1, BOARD_INIT_CMD_1);
+	elapsed = k_uptime_delta(&start);
+	zassert_true(elapsed >= BOARD_INIT_DELAY_MS, "retried before the board-init delay");
+	zassert_true(elapsed < CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS,
+		     "retry waited for the periodic interval");
+	ok(TEST_BACKEND_PIPE_DLCI1);
+	expect_line(TEST_BACKEND_PIPE_DLCI1, BOARD_INIT_CMD_2);
+	ok(TEST_BACKEND_PIPE_DLCI1);
 	expect_apn();
 }
 
@@ -127,23 +134,47 @@ static void modem_failed_handler(const struct device *dev, enum cellular_event e
 	atomic_inc(&modem_failed);
 }
 
-/* Spending the failure budget powers the modem down */
+static void fail_board_init(void)
+{
+	for (int i = 0; i < MAX(1, CONFIG_MODEM_CELLULAR_MAX_SCRIPT_FAILURES); i++) {
+		expect_line(TEST_BACKEND_PIPE_DLCI1, BOARD_INIT_CMD_1);
+		respond_error(TEST_BACKEND_PIPE_DLCI1);
+	}
+}
+
+ZTEST(modem_cellular_board_init, test_failures_recover)
+{
+	boot_to_board_init();
+	fail_board_init();
+
+	advance_to(modem_board_init, BOOT_AT_READY);
+	zassert_equal(1, test_backend_cmux_disconnects());
+	run_board_init();
+	expect_apn();
+}
+
+/* A persistent board-init failure uses the full recovery budget before shutting down. */
 ZTEST(modem_cellular_board_init, test_failures_shut_down)
 {
 	boot_to_board_init();
 	atomic_clear(&modem_failed);
 	zassert_ok(cellular_set_callback(modem_board_init, CELLULAR_EVENT_MODEM_FAILED,
 					 modem_failed_handler, NULL));
-	for (int i = 0; i < CONFIG_MODEM_CELLULAR_MAX_SCRIPT_FAILURES; i++) {
-		expect_line(TEST_BACKEND_PIPE_DLCI1, BOARD_INIT_CMD_1);
-		respond_error(TEST_BACKEND_PIPE_DLCI1);
+
+	for (int i = 0; i < CONFIG_MODEM_CELLULAR_MAX_RECOVERIES; i++) {
+		fail_board_init();
+		advance_to(modem_board_init, BOOT_AT_READY);
+		zassert_equal(0, atomic_get(&modem_failed), "failure reported during recovery");
 	}
+	fail_board_init();
 
 	expect_line(TEST_BACKEND_PIPE_UART, MODEM_CELLULAR_TEST_SHUTDOWN_CMD);
 	ok(TEST_BACKEND_PIPE_UART);
 	expect_state(modem_board_init, TEST_BACKEND_STATE_OFF);
 	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS * 2));
+	zassert_equal(CONFIG_MODEM_CELLULAR_MAX_RECOVERIES + 1, test_backend_cmux_disconnects());
 	zassert_equal(1, atomic_get(&modem_failed), "modem failure not reported");
+	zassert_ok(cellular_set_callback(modem_board_init, 0, NULL, NULL));
 }
 
 /* Failures before a suspend do not count against the script after the resume */
