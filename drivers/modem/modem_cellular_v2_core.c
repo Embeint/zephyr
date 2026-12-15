@@ -1194,13 +1194,22 @@ static enum smf_state_result modem_cellular_run_dlci_setup_run(void *obj)
 	}
 }
 
-static void modem_cellular_chat_on_cmee_error(struct modem_chat *chat, char **argv,
-					      uint16_t argc, void *user_data)
+static void modem_cellular_chat_on_at_response(struct modem_chat *chat, char **argv,
+					       uint16_t argc, void *user_data)
 {
+	struct modem_cellular_data *data = user_data;
+
 	ARG_UNUSED(chat);
 	ARG_UNUSED(argv);
 	ARG_UNUSED(argc);
-	ARG_UNUSED(user_data);
+
+	data->at_response_seen = true;
+}
+
+static void modem_cellular_chat_on_cmee_error(struct modem_chat *chat, char **argv,
+					      uint16_t argc, void *user_data)
+{
+	modem_cellular_chat_on_at_response(chat, argv, argc, user_data);
 
 	LOG_WRN("Failed to enable +CME ERROR codes, SIM errors cannot be told apart");
 }
@@ -1208,10 +1217,7 @@ static void modem_cellular_chat_on_cmee_error(struct modem_chat *chat, char **ar
 static void modem_cellular_chat_on_cereg_error(struct modem_chat *chat, char **argv,
 					       uint16_t argc, void *user_data)
 {
-	ARG_UNUSED(chat);
-	ARG_UNUSED(argv);
-	ARG_UNUSED(argc);
-	ARG_UNUSED(user_data);
+	modem_cellular_chat_on_at_response(chat, argv, argc, user_data);
 
 	LOG_WRN("Failed to enable +CEREG reports, LTE registration changes go unnoticed");
 }
@@ -1219,23 +1225,23 @@ static void modem_cellular_chat_on_cereg_error(struct modem_chat *chat, char **a
 static void modem_cellular_chat_on_cgerep_error(struct modem_chat *chat, char **argv,
 						uint16_t argc, void *user_data)
 {
-	ARG_UNUSED(chat);
-	ARG_UNUSED(argv);
-	ARG_UNUSED(argc);
-	ARG_UNUSED(user_data);
+	modem_cellular_chat_on_at_response(chat, argv, argc, user_data);
 
 	LOG_WRN("Failed to enable +CGEV reports, a lost data context only ends a call once PPP "
 		"notices");
 }
 
 /* Each command completes on an error, so that a modem lacking one still gets the others */
-MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cmee_matches, MODEM_CHAT_MATCH("OK", "", NULL),
+MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cmee_matches,
+			  MODEM_CHAT_MATCH("OK", "", modem_cellular_chat_on_at_response),
 			  MODEM_CHAT_MATCH("ERROR", "", modem_cellular_chat_on_cmee_error),
 			  MODEM_CHAT_MATCH("+CME ERROR", "", modem_cellular_chat_on_cmee_error));
-MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cereg_matches, MODEM_CHAT_MATCH("OK", "", NULL),
+MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cereg_matches,
+			  MODEM_CHAT_MATCH("OK", "", modem_cellular_chat_on_at_response),
 			  MODEM_CHAT_MATCH("ERROR", "", modem_cellular_chat_on_cereg_error),
 			  MODEM_CHAT_MATCH("+CME ERROR", "", modem_cellular_chat_on_cereg_error));
-MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cgerep_matches, MODEM_CHAT_MATCH("OK", "", NULL),
+MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cgerep_matches,
+			  MODEM_CHAT_MATCH("OK", "", modem_cellular_chat_on_at_response),
 			  MODEM_CHAT_MATCH("ERROR", "", modem_cellular_chat_on_cgerep_error),
 			  MODEM_CHAT_MATCH("+CME ERROR", "", modem_cellular_chat_on_cgerep_error));
 
@@ -1259,6 +1265,7 @@ static void modem_cellular_enable_reports_entry(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 
+	data->at_response_seen = false;
 	modem_cellular_run_script(data, &modem_cellular_enable_reports_script);
 }
 
@@ -1268,7 +1275,6 @@ static enum smf_state_result modem_cellular_enable_reports_run(void *obj)
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
-		/* The modem did not answer, which the SIM query that follows also finds out */
 		LOG_WRN("Failed to enable reports");
 		__fallthrough;
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
@@ -1294,6 +1300,7 @@ static void modem_cellular_chat_on_cpin(struct modem_chat *chat, char **argv, ui
 
 	ARG_UNUSED(chat);
 
+	data->at_response_seen = true;
 	if (argc != 2) {
 		return;
 	}
@@ -1336,6 +1343,7 @@ static void modem_cellular_chat_on_cme_error(struct modem_chat *chat, char **arg
 
 	ARG_UNUSED(chat);
 
+	data->at_response_seen = true;
 	if (argc != 2) {
 		return;
 	}
@@ -1368,7 +1376,8 @@ static void modem_cellular_chat_on_cme_error(struct modem_chat *chat, char **arg
 MODEM_CHAT_MATCHES_DEFINE(modem_cellular_cpin_matches,
 			  MODEM_CHAT_MATCH_INITIALIZER("+CPIN: ", "", modem_cellular_chat_on_cpin,
 						       false, true),
-			  MODEM_CHAT_MATCH("OK", "", NULL), MODEM_CHAT_MATCH("ERROR", "", NULL),
+			  MODEM_CHAT_MATCH("OK", "", modem_cellular_chat_on_at_response),
+			  MODEM_CHAT_MATCH("ERROR", "", modem_cellular_chat_on_at_response),
 			  MODEM_CHAT_MATCH("+CME ERROR: ", "", modem_cellular_chat_on_cme_error));
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(modem_cellular_cpin_script_cmds,
 			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CPIN?",
@@ -1414,19 +1423,24 @@ static enum smf_state_result modem_cellular_await_sim_run(void *obj)
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
-		if (!data->sim_status_known) {
-			if (sys_timepoint_expired(data->sim_deadline)) {
-				modem_cellular_sim_complete(data, CELLULAR_SIM_STATUS_TIMEOUT);
+		if (data->sim_status_known) {
+			if ((data->sim_status == CELLULAR_SIM_STATUS_READY) &&
+			    (modem_cellular_scripts(data)->sim_ready != NULL)) {
+				modem_cellular_set_state(data, STATE_RUN_SIM_READY);
 			} else {
-				/* No result is awaited until the next query */
-				data->script_running = NULL;
-				modem_cellular_start_timer(data, MODEM_CELLULAR_SIM_POLL_INTERVAL);
+				modem_cellular_sim_complete(data, data->sim_status);
 			}
-		} else if ((data->sim_status == CELLULAR_SIM_STATUS_READY) &&
-			   (modem_cellular_scripts(data)->sim_ready != NULL)) {
-			modem_cellular_set_state(data, STATE_RUN_SIM_READY);
+		} else if (!sys_timepoint_expired(data->sim_deadline)) {
+			/* No result is awaited until the next query */
+			data->script_running = NULL;
+			modem_cellular_start_timer(data, MODEM_CELLULAR_SIM_POLL_INTERVAL);
+		} else if (data->at_response_seen) {
+			modem_cellular_sim_complete(data, CELLULAR_SIM_STATUS_TIMEOUT);
 		} else {
-			modem_cellular_sim_complete(data, data->sim_status);
+			LOG_WRN("AT channel unresponsive");
+			/* The modem may still be in CMUX mode. */
+			data->cmux_connect_failed = true;
+			modem_cellular_enter_recovery(data);
 		}
 		return SMF_EVENT_HANDLED;
 

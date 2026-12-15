@@ -108,6 +108,8 @@ struct modem_cellular_data {
 	/* Whether the LTE RF was last left enabled */
 	bool lte_rf_enabled;
 
+	/* Whether any report setup command or SIM query has received a response */
+	bool at_response_seen;
 	/* SIM status from the last AT+CPIN? query, when it gave one */
 	enum cellular_sim_status sim_status;
 	bool sim_status_known;

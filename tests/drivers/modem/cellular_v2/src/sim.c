@@ -8,7 +8,7 @@
  * MODEM_CELLULAR_V2 queries the SIM status with AT+CPIN? once DLCI1 is set up, until the SIM
  * is ready, reports an error that will not clear, or the SIM timeout passes. The outcome is
  * reported with CELLULAR_EVENT_SIM_STATUS_CHANGED, after the vendor SIM ready script once the
- * SIM is ready, and the modem is brought up whatever it is.
+ * SIM is ready. An unresponsive AT channel triggers recovery.
  */
 
 #include "test_helpers.h"
@@ -241,6 +241,45 @@ ZTEST(modem_cellular_v2_sim, test_timeout)
 	zassert_equal(TEST_BACKEND_STATE_CMUX, test_backend_state(modem), "modem not left up");
 	expect_modem_ready(modem);
 	zassert_equal(0, atomic_get(&modem_failures), "modem failure reported");
+}
+
+/* A silent AT channel triggers recovery even without a periodic script. */
+ZTEST(modem_cellular_v2_sim, test_unresponsive_at_channel_recovers)
+{
+	struct test_backend_line line;
+
+	modem_restart(modem);
+	advance_to(modem, BOOT_REPORTS);
+
+	zassert_true(test_backend_wait_for_line(&line, K_SECONDS(6)), "no SIM query");
+	zassert_equal(TEST_BACKEND_PIPE_DLCI1, line.pipe);
+	zassert_str_equal(TEST_CPIN_CMD, line.data);
+
+	/* Leave the SIM query unanswered as well, then expect a fresh boot. */
+	zassert_true(test_backend_wait_for_line(&line, K_SECONDS(4)), "no recovery");
+	zassert_equal(TEST_BACKEND_PIPE_UART, line.pipe);
+	zassert_str_equal(MODEM_CELLULAR_TEST_SET_BAUDRATE_CMD, line.data);
+	expect_no_sim_event();
+}
+
+/* A SIM error proves the channel works, even if all other commands time out. */
+ZTEST(modem_cellular_v2_sim, test_sim_error_after_reports_timeout)
+{
+	struct test_backend_line line;
+	enum cellular_sim_status status;
+
+	modem_restart(modem);
+	advance_to(modem, BOOT_REPORTS);
+
+	zassert_true(test_backend_wait_for_line(&line, K_SECONDS(6)), "no SIM query");
+	zassert_equal(TEST_BACKEND_PIPE_DLCI1, line.pipe);
+	zassert_str_equal(TEST_CPIN_CMD, line.data);
+	test_backend_respond(TEST_BACKEND_PIPE_DLCI1, "+CME ERROR: 14\r");
+
+	expect_line(TEST_BACKEND_PIPE_DLCI1, TEST_CPIN_CMD);
+	zassert_ok(k_msgq_get(&sim_events, &status, K_SECONDS(3)), "no SIM timeout");
+	zassert_equal(CELLULAR_SIM_STATUS_TIMEOUT, status);
+	expect_modem_ready(modem);
 }
 
 /* An LTE RF request made while the SIM is checked is acted on once the modem is ready */
