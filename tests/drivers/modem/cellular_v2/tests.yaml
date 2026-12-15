@@ -19,3 +19,4 @@ tests:
       # The driver and the modem modules then share a workqueue other than the system one
       - CONFIG_MODEM_DEDICATED_WORKQUEUE=y
       - CONFIG_MODEM_DEDICATED_WORKQUEUE_STACK_SIZE=4096
+      - CONFIG_MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES=1

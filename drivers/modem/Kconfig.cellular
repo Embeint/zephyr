@@ -193,9 +193,18 @@ config MODEM_CELLULAR_LTE_RF_RETRY_MS
 	range 100 600000
 	default 1000
 	help
-	  When configuring the data context with the APN or enabling the LTE RF
-	  fails while the LTE RF is requested, or disabling it fails while it is
-	  no longer requested, the step is retried after this time.
+	  Delay between LTE RF enable attempts, or between LTE RF disable
+	  attempts when the LTE RF is no longer requested.
+
+config MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES
+	int "Maximum LTE RF enable retries"
+	depends on MODEM_CELLULAR_V2
+	range 0 255
+	default 2
+	help
+	  Number of additional attempts after the first LTE RF enable script
+	  failure. A value of 0 gives up on the first failure. APN configuration
+	  failures are reported immediately.
 
 config MODEM_CELLULAR_RECOVERY_BACKOFF_MS
 	int "Recovery backoff step in milliseconds"

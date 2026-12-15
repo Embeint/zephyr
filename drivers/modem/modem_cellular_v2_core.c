@@ -1563,6 +1563,7 @@ static void modem_cellular_ready_entry(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
 
+	data->lte_rf_enable_failed = false;
 	data->script_failure_counter = 0;
 	data->periodic_pending = false;
 	if (modem_cellular_has_periodic_script(modem_cellular_config(data))) {
@@ -1697,12 +1698,24 @@ static void modem_cellular_lte_rf_off_entry(void *obj)
 static enum smf_state_result modem_cellular_lte_rf_off_run(void *obj)
 {
 	struct modem_cellular_data *data = modem_cellular_data_from_obj(obj);
+	bool start;
 
 	if (data->smf_event != MODEM_CELLULAR_EVENT_LTE_RF_CHANGED) {
 		return modem_cellular_periodic_run(data);
 	}
 
-	if (modem_cellular_lte_rf_requested(data)) {
+	k_mutex_lock(&data->api_lock, K_FOREVER);
+	start = modem_cellular_lte_rf_requested(data) &&
+		(!data->lte_rf_enable_failed ||
+		 (data->lte_rf_attempt_generation != data->lte_rf_request_generation));
+	if (start) {
+		data->lte_rf_attempt_generation = data->lte_rf_request_generation;
+	}
+	k_mutex_unlock(&data->api_lock);
+
+	if (start) {
+		data->lte_rf_enable_failed = false;
+		data->lte_rf_enable_retries_left = CONFIG_MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES;
 		modem_cellular_set_state(data, modem_cellular_config(data)->use_default_pdp_context
 						       ? STATE_LTE_RF_ENABLE
 						       : STATE_CONFIGURE_APN);
@@ -1718,6 +1731,39 @@ static bool modem_cellular_apn_changed(struct modem_cellular_data *data)
 {
 	return !modem_cellular_config(data)->use_default_pdp_context &&
 	       atomic_get(&data->apn_changed);
+}
+
+static bool modem_cellular_lte_rf_attempt_current(struct modem_cellular_data *data)
+{
+	bool current;
+
+	k_mutex_lock(&data->api_lock, K_FOREVER);
+	current = modem_cellular_lte_rf_requested(data) &&
+		  (data->lte_rf_attempt_generation == data->lte_rf_request_generation);
+	k_mutex_unlock(&data->api_lock);
+	return current;
+}
+
+static void modem_cellular_lte_rf_stop_enable(struct modem_cellular_data *data)
+{
+	if (data->suspend_pending) {
+		modem_cellular_ready_suspend(data);
+	} else {
+		modem_cellular_set_state(data, STATE_LTE_RF_OFF);
+	}
+}
+
+static void modem_cellular_lte_rf_fail_enable(struct modem_cellular_data *data,
+					      enum cellular_lte_rf_enable_failure cause)
+{
+	const struct cellular_evt_lte_rf_enable_failed evt = {
+		.cause = cause,
+	};
+
+	/* A failed request remains held, but only a new request can try again. */
+	data->lte_rf_enable_failed = true;
+	modem_cellular_lte_rf_stop_enable(data);
+	modem_cellular_emit_event(data, CELLULAR_EVENT_LTE_RF_ENABLE_FAILED, &evt);
 }
 
 /* The data context is configured while the LTE RF is disabled, as some modems require */
@@ -1740,14 +1786,9 @@ static enum smf_state_result modem_cellular_configure_apn_run(void *obj)
 
 	switch (data->smf_event) {
 	case MODEM_CELLULAR_EVENT_SCRIPT_SUCCESS:
-		if (data->suspend_pending) {
+		if (data->suspend_pending || !modem_cellular_lte_rf_attempt_current(data)) {
 			/* The LTE RF is still disabled, so there is no point enabling it */
-			modem_cellular_ready_suspend(data);
-		} else if (!modem_cellular_lte_rf_requested(data)) {
-			modem_cellular_set_state(data, STATE_LTE_RF_OFF);
-		} else if (modem_cellular_apn_changed(data)) {
-			/* Released and requested again with another APN while configuring */
-			modem_cellular_set_state(data, STATE_CONFIGURE_APN);
+			modem_cellular_lte_rf_stop_enable(data);
 		} else {
 			modem_cellular_set_state(data, STATE_LTE_RF_ENABLE);
 		}
@@ -1755,20 +1796,10 @@ static enum smf_state_result modem_cellular_configure_apn_run(void *obj)
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
 		LOG_WRN("APN configuration failed");
-		if (data->suspend_pending) {
-			modem_cellular_ready_suspend(data);
-			return SMF_EVENT_HANDLED;
-		}
-		/* No result is awaited until the retry, so a suspend is acted on at once */
-		data->script_running = NULL;
-		modem_cellular_start_timer(data, K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS));
-		return SMF_EVENT_HANDLED;
-
-	case MODEM_CELLULAR_EVENT_TIMEOUT:
-		if (modem_cellular_lte_rf_requested(data)) {
-			modem_cellular_set_state(data, STATE_CONFIGURE_APN);
+		if (modem_cellular_lte_rf_attempt_current(data)) {
+			modem_cellular_lte_rf_fail_enable(data, CELLULAR_LTE_RF_ENABLE_FAILURE_APN);
 		} else {
-			modem_cellular_set_state(data, STATE_LTE_RF_OFF);
+			modem_cellular_lte_rf_stop_enable(data);
 		}
 		return SMF_EVENT_HANDLED;
 
@@ -1799,27 +1830,35 @@ static enum smf_state_result modem_cellular_lte_rf_enable_run(void *obj)
 
 	case MODEM_CELLULAR_EVENT_SCRIPT_FAILED:
 		LOG_WRN("LTE RF enable failed");
-		if (data->suspend_pending) {
-			/* Taken as still disabled, as in the retry below */
+		if (!modem_cellular_lte_rf_attempt_current(data)) {
+			modem_cellular_lte_rf_stop_enable(data);
+		} else if (data->lte_rf_enable_retries_left == 0U) {
+			modem_cellular_lte_rf_fail_enable(data,
+							 CELLULAR_LTE_RF_ENABLE_FAILURE_SCRIPT);
+		} else if (data->suspend_pending) {
 			modem_cellular_ready_suspend(data);
-			return SMF_EVENT_HANDLED;
+		} else {
+			data->lte_rf_enable_retries_left--;
+			/* A suspend during the retry delay can be acted on immediately. */
+			data->script_running = NULL;
+			modem_cellular_start_timer(
+				data, K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS));
 		}
-		/* No result is awaited until the retry, so a suspend is acted on at once */
-		data->script_running = NULL;
-		modem_cellular_start_timer(data, K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS));
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_TIMEOUT:
-		/* The LTE RF is still disabled, so only retry while it is requested */
-		if (modem_cellular_lte_rf_requested(data)) {
+		if (modem_cellular_lte_rf_attempt_current(data)) {
 			modem_cellular_set_state(data, STATE_LTE_RF_ENABLE);
 		} else {
-			modem_cellular_set_state(data, STATE_LTE_RF_OFF);
+			modem_cellular_lte_rf_stop_enable(data);
 		}
 		return SMF_EVENT_HANDLED;
 
 	case MODEM_CELLULAR_EVENT_LTE_RF_CHANGED:
-		/* Acted on once the script completes */
+		if ((data->script_running == NULL) &&
+		    !modem_cellular_lte_rf_attempt_current(data)) {
+			modem_cellular_lte_rf_stop_enable(data);
+		}
 		return SMF_EVENT_HANDLED;
 
 	default:
@@ -2597,6 +2636,7 @@ int modem_cellular_lte_rf_request(const struct device *dev)
 	if (!modem_cellular_has_apn(data)) {
 		ret = -ENODATA;
 	} else if (atomic_inc(&data->lte_rf_refs) == 0) {
+		data->lte_rf_request_generation++;
 		modem_cellular_signal(data, MODEM_CELLULAR_SIGNAL_LTE_RF);
 	}
 	k_mutex_unlock(&data->api_lock);

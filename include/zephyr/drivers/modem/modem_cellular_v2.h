@@ -96,6 +96,11 @@ struct modem_cellular_data {
 
 	/* Number of LTE RF requests held */
 	atomic_t lte_rf_refs;
+	/* Advanced under api_lock when the first RF request is taken */
+	uint32_t lte_rf_request_generation;
+	uint32_t lte_rf_attempt_generation;
+	uint8_t lte_rf_enable_retries_left;
+	bool lte_rf_enable_failed;
 
 	/* Periodic script, run while ready for commands */
 	struct k_work_delayable periodic_work;
@@ -316,9 +321,13 @@ int modem_cellular_ppp_pm_action(const struct device *dev, enum pm_device_action
  * before each enable. The APN, from @kconfig{CONFIG_MODEM_CELLULAR_APN} or cellular_set_apn(),
  * cannot be changed while a request is held.
  *
+ * If APN configuration fails or the RF enable retries are exhausted, the modem emits
+ * @ref CELLULAR_EVENT_LTE_RF_ENABLE_FAILED. Requests remain held. Release all requests and make
+ * a new request to try again while the modem stays powered.
+ *
  * @param dev Cellular device created with @ref MODEM_CELLULAR_DEFINE_INSTANCE(). Must not be NULL.
  *
- * @retval 0 Request held. The LTE RF is enabled once the modem is ready for commands.
+ * @retval 0 Request held. LTE RF enable is attempted once the modem is ready for commands.
  * @retval -ENODATA No APN is available for the data context.
  * @retval <0 The modem could not be resumed, see pm_device_runtime_get().
  *

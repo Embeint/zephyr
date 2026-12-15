@@ -173,25 +173,6 @@ ZTEST(modem_cellular_v2_apn, test_change_during_enable)
 	expect_no_line(K_MSEC(100));
 }
 
-/* A failed configuration is retried after the LTE RF retry interval, the LTE RF staying off */
-ZTEST(modem_cellular_v2_apn, test_failure_retried)
-{
-	int64_t start;
-
-	boot_to_ready(modem);
-	zassert_ok(cellular_set_apn(modem, TEST_APN));
-	zassert_ok(modem_cellular_lte_rf_request(modem));
-	expect_line(TEST_BACKEND_PIPE_DLCI1, TEST_APN_CMD);
-
-	start = k_uptime_get();
-	respond_error(TEST_BACKEND_PIPE_DLCI1);
-	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS / 2));
-	answer(TEST_APN_CMD, true);
-	zassert_true(k_uptime_delta(&start) >= CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS,
-		     "retried before the LTE RF retry interval");
-	answer(MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD, true);
-}
-
 ZTEST(modem_cellular_v2_apn, test_failure_released)
 {
 	boot_to_ready(modem);

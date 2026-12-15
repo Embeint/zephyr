@@ -21,6 +21,35 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_MODEM_CELLULAR_V2));
 /* Without a periodic script, so that only the commands under test are sent */
 static const struct device *const modem = DEVICE_DT_GET(DT_NODELABEL(modem_no_periodic));
 
+K_MSGQ_DEFINE(enable_failures, sizeof(enum cellular_lte_rf_enable_failure), 4, 4);
+
+static void enable_failed_handler(const struct device *dev, enum cellular_event event,
+				  const void *payload, void *user_data)
+{
+	const struct cellular_evt_lte_rf_enable_failed *failure = payload;
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(event);
+	ARG_UNUSED(user_data);
+
+	(void)k_msgq_put(&enable_failures, &failure->cause, K_NO_WAIT);
+}
+
+static void watch_enable_failures(void)
+{
+	k_msgq_purge(&enable_failures);
+	zassert_ok(cellular_set_callback(modem, CELLULAR_EVENT_LTE_RF_ENABLE_FAILED,
+					 enable_failed_handler, NULL));
+}
+
+static void expect_enable_failure(enum cellular_lte_rf_enable_failure expected, k_timeout_t wait)
+{
+	enum cellular_lte_rf_enable_failure cause;
+
+	zassert_ok(k_msgq_get(&enable_failures, &cause, wait), "no LTE RF enable failure");
+	zassert_equal(expected, cause);
+}
+
 static void boot_to_ready(void)
 {
 	modem_restart(modem);
@@ -102,6 +131,7 @@ ZTEST(modem_cellular_v2_lte_rf, test_enable_retried)
 	int64_t start;
 
 	boot_to_ready();
+	watch_enable_failures();
 	zassert_ok(modem_cellular_lte_rf_request(modem));
 	expect_apn_configured();
 	expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD);
@@ -112,6 +142,50 @@ ZTEST(modem_cellular_v2_lte_rf, test_enable_retried)
 	answer(MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD, true);
 	zassert_true(k_uptime_delta(&start) >= CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS,
 		     "retried before the LTE RF retry interval");
+	flush_driver_events();
+	zassert_equal(0, k_msgq_num_used_get(&enable_failures));
+}
+
+ZTEST(modem_cellular_v2_lte_rf, test_apn_failure_reported_immediately)
+{
+	boot_to_ready();
+	watch_enable_failures();
+	zassert_ok(modem_cellular_lte_rf_request(modem));
+	answer(TEST_APN_CMD, false);
+
+	expect_enable_failure(CELLULAR_LTE_RF_ENABLE_FAILURE_APN,
+			      K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS / 2));
+	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS * 2));
+	zassert_equal(0, k_msgq_num_used_get(&enable_failures));
+
+	/* The failed request is still held. A fresh request can try a new APN. */
+	zassert_equal(-EBUSY, cellular_set_apn(modem, "other"));
+	zassert_ok(modem_cellular_lte_rf_release(modem));
+	zassert_ok(cellular_set_apn(modem, "other"));
+	zassert_ok(modem_cellular_lte_rf_request(modem));
+	answer("AT+CGDCONT=1,\"IP\",\"other\"", true);
+	answer(MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD, true);
+}
+
+ZTEST(modem_cellular_v2_lte_rf, test_enable_failure_reported_after_retries)
+{
+	boot_to_ready();
+	watch_enable_failures();
+	zassert_ok(modem_cellular_lte_rf_request(modem));
+	expect_apn_configured();
+
+	for (int i = 0; i < CONFIG_MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES; i++) {
+		answer(MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD, false);
+		flush_driver_events();
+		zassert_equal(0, k_msgq_num_used_get(&enable_failures));
+	}
+	answer(MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD, false);
+	expect_enable_failure(CELLULAR_LTE_RF_ENABLE_FAILURE_SCRIPT, K_SECONDS(1));
+	expect_no_line(K_MSEC(CONFIG_MODEM_CELLULAR_LTE_RF_RETRY_MS * 2));
+	zassert_equal(0, k_msgq_num_used_get(&enable_failures));
+
+	zassert_ok(modem_cellular_lte_rf_release(modem));
+	enable_rf();
 }
 
 /* A failed enable is not retried once the request is released, the LTE RF being off */
@@ -237,5 +311,11 @@ ZTEST(modem_cellular_v2_lte_rf, test_request_burst_then_suspend)
 	suspend_and_shutdown(modem);
 }
 
+static void lte_rf_after(void *fixture)
+{
+	(void)cellular_set_callback(modem, 0, NULL, NULL);
+	modem_test_after(fixture);
+}
+
 ZTEST_SUITE(modem_cellular_v2_lte_rf, NULL, modem_test_setup, modem_test_before_with_apn,
-	    modem_test_after, NULL);
+	    lte_rf_after, NULL);

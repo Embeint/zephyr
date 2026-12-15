@@ -121,6 +121,21 @@ ZTEST(modem_cellular_v2_periodic, test_held_during_rf_script)
 	answer_periodic(true);
 }
 
+ZTEST(modem_cellular_v2_periodic, test_resumes_after_rf_enable_fails)
+{
+	boot_to_ready(modem);
+	zassert_ok(modem_cellular_lte_rf_request(modem));
+	expect_apn_configured();
+
+	for (int i = 0; i <= CONFIG_MODEM_CELLULAR_LTE_RF_ENABLE_MAX_RETRIES; i++) {
+		expect_line(TEST_BACKEND_PIPE_DLCI1, MODEM_CELLULAR_TEST_LTE_RF_ENABLE_CMD);
+		respond_error(TEST_BACKEND_PIPE_DLCI1);
+		expect_read(TEST_BACKEND_PIPE_DLCI1);
+	}
+	answer_periodic(true);
+	answer_periodic(true);
+}
+
 /* Consecutive failures up to the limit recover the modem, which is likely still running */
 ZTEST(modem_cellular_v2_periodic, test_failures_recover)
 {

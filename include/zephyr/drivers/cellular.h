@@ -179,6 +179,8 @@ enum cellular_event {
 	CELLULAR_EVENT_SIM_STATUS_CHANGED = BIT(7),
 	/** The modem has started and is ready for commands. Not reported by every driver. */
 	CELLULAR_EVENT_MODEM_READY = BIT(8),
+	/** The modem gave up enabling LTE RF for the current request. */
+	CELLULAR_EVENT_LTE_RF_ENABLE_FAILED = BIT(9),
 };
 
 /* Opaque bit-mask large enough for all current & future events */
@@ -207,6 +209,19 @@ struct cellular_evt_data_context {
 /** Payload for @ref CELLULAR_EVENT_MODEM_FAILED */
 struct cellular_evt_modem_failed {
 	int reason; /**< Negative errno value describing the failure */
+};
+
+/** Stage at which LTE RF enable failed. */
+enum cellular_lte_rf_enable_failure {
+	/** The data context could not be configured with the APN. */
+	CELLULAR_LTE_RF_ENABLE_FAILURE_APN,
+	/** The modem did not complete the LTE RF enable command sequence. */
+	CELLULAR_LTE_RF_ENABLE_FAILURE_SCRIPT,
+};
+
+/** Payload for @ref CELLULAR_EVENT_LTE_RF_ENABLE_FAILED. */
+struct cellular_evt_lte_rf_enable_failed {
+	enum cellular_lte_rf_enable_failure cause; /**< Stage that failed */
 };
 
 /** Payload for @ref CELLULAR_EVENT_SIM_STATUS_CHANGED */
