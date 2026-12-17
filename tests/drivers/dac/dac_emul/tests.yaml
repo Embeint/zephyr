@@ -7,3 +7,13 @@ tests:
       - native_sim
     integration_platforms:
       - native_sim
+  drivers.dac.emul.reset_value:
+    tags:
+      - drivers
+      - dac
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_DAC_RESET_VALUE=y

@@ -263,6 +263,70 @@ ZTEST(dac_emul_tests, test_read_value_not_supported)
 	zassert_equal(dac_read_value(dac_no_readback, 0, &value), -ENOSYS);
 }
 
+#ifdef CONFIG_DAC_RESET_VALUE
+/*** Reset Value Tests ***/
+
+ZTEST(dac_emul_tests, test_reset_value)
+{
+	struct dac_channel_cfg cfg = {
+		.channel_id = 2,
+		.resolution = 12,
+	};
+	uint32_t value;
+
+	zassert_ok(dac_channel_setup(dac_emul0, &cfg));
+	zassert_ok(dac_write_value(dac_emul0, 2, 100));
+
+	zassert_ok(dac_reset_value_set(dac_emul0, 2, 3000));
+	zassert_ok(dac_reset_value_get(dac_emul0, 2, &value));
+	zassert_equal(value, 3000, "Reset value should match the set value");
+
+	/* Current output is not changed by setting the reset value */
+	zassert_ok(dac_read_value(dac_emul0, 2, &value));
+	zassert_equal(value, 100, "Output should not change");
+
+	/* Writing the output does not change the reset value */
+	zassert_ok(dac_write_value(dac_emul0, 2, 200));
+	zassert_ok(dac_reset_value_get(dac_emul0, 2, &value));
+	zassert_equal(value, 3000, "Reset value should not change");
+
+	/* Out of range for the resolution */
+	zassert_equal(dac_reset_value_set(dac_emul0, 2, 4096), -EINVAL);
+	zassert_ok(dac_reset_value_get(dac_emul0, 2, &value));
+	zassert_equal(value, 3000, "Rejected value should not be stored");
+}
+
+ZTEST(dac_emul_tests, test_reset_value_invalid)
+{
+	uint32_t value;
+
+	zassert_equal(dac_reset_value_set(dac_emul0, 10, 0), -EINVAL);
+	zassert_equal(dac_reset_value_get(dac_emul0, 10, &value), -EINVAL);
+	zassert_equal(dac_reset_value_get(dac_emul0, 0, NULL), -EINVAL);
+	zassert_equal(dac_reset_value_set(dac_emul_unconfigured, 0, 0), -ENXIO);
+}
+
+ZTEST(dac_emul_tests, test_reset_value_dt)
+{
+	uint32_t value;
+
+	zassert_ok(dac_channel_setup_dt(&dac_spec));
+	zassert_ok(dac_reset_value_set_dt(&dac_spec, 512));
+	zassert_ok(dac_reset_value_get_dt(&dac_spec, &value));
+	zassert_equal(value, 512);
+	zassert_ok(dac_reset_value_get(dac_emul_many, 5, &value));
+	zassert_equal(value, 512);
+}
+
+ZTEST(dac_emul_tests, test_reset_value_not_supported)
+{
+	uint32_t value;
+
+	zassert_equal(dac_reset_value_set(dac_no_readback, 0, 0), -ENOSYS);
+	zassert_equal(dac_reset_value_get(dac_no_readback, 0, &value), -ENOSYS);
+}
+#endif /* CONFIG_DAC_RESET_VALUE */
+
 /*** Multiple Resolution Tests ***/
 
 ZTEST(dac_emul_tests, test_different_resolutions)

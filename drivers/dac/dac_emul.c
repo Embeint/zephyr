@@ -16,6 +16,9 @@ LOG_MODULE_REGISTER(dac_emul, CONFIG_DAC_LOG_LEVEL);
 
 struct dac_emul_channel {
 	uint32_t value;
+#ifdef CONFIG_DAC_RESET_VALUE
+	uint32_t reset_value;
+#endif
 	uint8_t resolution;
 };
 
@@ -68,8 +71,8 @@ static int dac_emul_channel_setup(const struct device *dev,
 	return 0;
 }
 
-static inline int write_value_locked(struct dac_emul_channel *chan, uint8_t channel_id,
-				     uint32_t value)
+static inline int check_value(const struct dac_emul_channel *chan, uint8_t channel_id,
+			      uint32_t value)
 {
 	if (chan->resolution == 0) {
 		LOG_ERR("Channel %u not configured", channel_id);
@@ -86,6 +89,18 @@ static inline int write_value_locked(struct dac_emul_channel *chan, uint8_t chan
 	if (value > max_value) {
 		LOG_ERR("Value is out of range (%u > %u)", value, max_value);
 		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static inline int write_value_locked(struct dac_emul_channel *chan, uint8_t channel_id,
+				     uint32_t value)
+{
+	int rc = check_value(chan, channel_id, value);
+
+	if (rc != 0) {
+		return rc;
 	}
 
 	chan->value = value;
@@ -164,6 +179,65 @@ static int dac_emul_read_value(const struct device *dev, uint8_t channel, uint32
 	return rc;
 }
 
+#ifdef CONFIG_DAC_RESET_VALUE
+static int dac_emul_reset_value_set(const struct device *dev, uint8_t channel, uint32_t value)
+{
+	struct dac_emul_data *data = dev->data;
+	const struct dac_emul_config *config = dev->config;
+
+	if (channel >= config->channel_count) {
+		LOG_ERR("Invalid channel %u (max %u)", channel, config->channel_count - 1);
+		return -EINVAL;
+	}
+
+	struct dac_emul_channel *chan = &data->channels[channel];
+
+	int rc = k_mutex_lock(&data->channel_mutex, DAC_EMUL_TIMEOUT);
+
+	if (rc != 0) {
+		LOG_ERR("Could not acquire channel lock (%d)", rc);
+		return (rc == -EAGAIN) ? -EBUSY : rc;
+	}
+
+	rc = check_value(chan, channel, value);
+	if (rc == 0) {
+		chan->reset_value = value;
+		LOG_DBG("Channel %u reset value set to %u", channel, value);
+	}
+
+	k_mutex_unlock(&data->channel_mutex);
+	return rc;
+}
+
+static int dac_emul_reset_value_get(const struct device *dev, uint8_t channel, uint32_t *value)
+{
+	struct dac_emul_data *data = dev->data;
+	const struct dac_emul_config *config = dev->config;
+
+	if (channel >= config->channel_count) {
+		LOG_ERR("Invalid channel %u (max %u)", channel, config->channel_count - 1);
+		return -EINVAL;
+	}
+
+	if (value == NULL) {
+		LOG_ERR("Null pointer provided");
+		return -EINVAL;
+	}
+
+	int rc = k_mutex_lock(&data->channel_mutex, DAC_EMUL_TIMEOUT);
+
+	if (rc != 0) {
+		LOG_ERR("Could not acquire channel lock (%d)", rc);
+		return (rc == -EAGAIN) ? -EBUSY : rc;
+	}
+
+	*value = data->channels[channel].reset_value;
+	k_mutex_unlock(&data->channel_mutex);
+
+	return 0;
+}
+#endif /* CONFIG_DAC_RESET_VALUE */
+
 static int dac_emul_init(const struct device *dev)
 {
 	struct dac_emul_data *data = dev->data;
@@ -179,6 +253,10 @@ static DEVICE_API(dac, dac_emul_driver_api) = {
 	.channel_setup = dac_emul_channel_setup,
 	.write_value = dac_emul_write_value,
 	.read_value = dac_emul_read_value,
+#ifdef CONFIG_DAC_RESET_VALUE
+	.reset_value_set = dac_emul_reset_value_set,
+	.reset_value_get = dac_emul_reset_value_get,
+#endif
 };
 
 #define DAC_EMUL_INIT(inst)                                                                        \
