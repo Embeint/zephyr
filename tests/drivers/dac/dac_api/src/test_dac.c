@@ -46,6 +46,35 @@ ZTEST(dac, test_task_write_value)
 	zassert_ok(ret, "dac_write_value_dt() failed with code %d", ret);
 }
 
+/*
+ * test_dac_read_value
+ */
+ZTEST_USER(dac, test_task_read_value)
+{
+	uint32_t value = (1U << dac_spec.channel_cfg.resolution) / 4;
+	uint32_t readback;
+	int ret;
+
+	ret = init_dac();
+	if (ret == -ENODEV) {
+		TC_PRINT("No io-channel named 'dac1' available for testing.\n");
+		ztest_test_skip();
+		return;
+	}
+
+	ret = dac_write_value_dt(&dac_spec, value);
+	zassert_ok(ret, "dac_write_value_dt() failed with code %d", ret);
+
+	ret = dac_read_value_dt(&dac_spec, &readback);
+	if (ret == -ENOSYS) {
+		TC_PRINT("DAC driver does not support reading back values.\n");
+		ztest_test_skip();
+		return;
+	}
+	zassert_ok(ret, "dac_read_value_dt() failed with code %d", ret);
+	zassert_equal(readback, value, "Read back %u, expected %u", readback, value);
+}
+
 static void *dac_setup(void)
 {
 	k_object_access_grant(dac_spec.dev, k_current_get());
