@@ -21,5 +21,6 @@ config BUZZER_INIT_PRIORITY
 
 rsource "Kconfig.gpio"
 rsource "Kconfig.pwm"
+rsource "Kconfig.pwm_h_bridge"
 
 endif # BUZZER

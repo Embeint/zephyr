@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Embeint Pty Ltd
+# SPDX-License-Identifier: Apache-2.0
+
+title: Passive buzzer driven differentially through a PWM controlled H-bridge
+
+description: |
+    Passive piezo or magnetic buzzer connected across the outputs of an H-bridge whose two inputs
+    are driven from PWM channels, such as the TI DRV8837 IN1/IN2 interface. While a tone plays,
+    the second channel is driven with the inverse of the first, doubling the voltage swing across
+    the buzzer compared to a single-ended drive. Both inputs are held low while silent, leaving
+    the bridge outputs in high impedance (coast).
+
+    The two channels must be able to run at the same period at the same time, which usually means
+    they belong to the same PWM controller. Applications drive the buzzer through the generic
+    buzzer API in <zephyr/drivers/buzzer.h>.
+
+    Example for a DRV8837 with nSLEEP connected to a GPIO:
+
+      buzzer0: buzzer {
+              compatible = "pwm-h-bridge-buzzer";
+              pwms = <&pwm20 0 PWM_HZ(4000) PWM_POLARITY_NORMAL>,
+                     <&pwm20 1 PWM_HZ(4000) PWM_POLARITY_NORMAL>;
+              pwm-names = "in1", "in2";
+              enable-gpios = <&gpio2 9 GPIO_ACTIVE_HIGH>;
+              startup-delay-us = <30>;
+      };
+
+compatible: "pwm-h-bridge-buzzer"
+
+include: base.yaml
+
+properties:
+  pwms:
+    required: true
+    type: phandle-array
+    description: |
+      PWM specifiers for the channels wired to the two H-bridge inputs, in the order IN1, IN2.
+      The period cell of the first entry encodes the buzzer's natural operating frequency, used
+      by buzzer_beep(). The driver overrides the period at runtime as specific tones are
+      requested. Polarity flags describe the inactive (low) level of each input; the driver
+      inverts the second channel itself while a tone plays.
+
+  pwm-names:
+    type: string-array
+    description: Optional names for the PWM channels, conventionally "in1", "in2".
+
+  enable-gpios:
+    type: phandle-array
+    description: |
+      Optional H-bridge enable or sleep control (for example DRV8837 nSLEEP, active high). The
+      line is asserted while a tone plays and deasserted while silent, putting the bridge into its
+      low power state between tones. Omit it when the line is controlled by a power domain or is
+      shared with other devices.
+
+  startup-delay-us:
+    type: int
+    default: 0
+    description: |
+      Time between asserting enable-gpios and the bridge outputs becoming active, in
+      microseconds (DRV8837 wake time is 30 us).

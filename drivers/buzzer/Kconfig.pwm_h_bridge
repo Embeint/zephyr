@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Embeint Pty Ltd
+# SPDX-License-Identifier: Apache-2.0
+
+config BUZZER_PWM_H_BRIDGE
+	bool "PWM-driven H-bridge buzzer"
+	default y
+	depends on DT_HAS_PWM_H_BRIDGE_BUZZER_ENABLED
+	select PWM
+	select GPIO if $(dt_compat_any_has_prop,$(DT_COMPAT_PWM_H_BRIDGE_BUZZER),enable-gpios)
+	help
+	  Enable the backend for passive buzzers driven differentially
+	  through an H-bridge with two PWM controlled inputs, such as the
+	  TI DRV8837.
