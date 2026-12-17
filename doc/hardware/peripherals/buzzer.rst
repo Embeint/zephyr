@@ -31,11 +31,15 @@ hardware should keep emitting a tone, not how long the calling thread should sle
 Backends
 ********
 
-Two devicetree-discoverable backends are provided:
+Three devicetree-discoverable backends are provided:
 
 - :dtcompatible:`pwm-buzzer` for passive piezo buzzers driven from a PWM channel. The PWM channel
   period sets the audio frequency and the duty cycle sets the perceived volume; the driver derives
   both from the application's tone and volume requests.
+- :dtcompatible:`pwm-h-bridge-buzzer` for passive buzzers driven differentially through an
+  H-bridge with two PWM controlled inputs, such as the TI DRV8837. The second input is driven as
+  the complement of the first while a tone plays, and an optional enable line puts the bridge to
+  sleep between tones.
 - :dtcompatible:`gpio-buzzer` for active buzzers driven through a single GPIO. The driver toggles
   the line on for any non-zero frequency and off for :c:macro:`BUZZER_FREQ_REST`.
 
