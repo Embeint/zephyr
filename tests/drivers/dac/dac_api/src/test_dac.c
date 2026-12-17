@@ -75,6 +75,37 @@ ZTEST_USER(dac, test_task_read_value)
 	zassert_equal(readback, value, "Read back %u, expected %u", readback, value);
 }
 
+#ifdef CONFIG_DAC_RESET_VALUE
+/*
+ * test_dac_reset_value
+ */
+ZTEST_USER(dac, test_task_reset_value)
+{
+	uint32_t value = (1U << dac_spec.channel_cfg.resolution) / 4;
+	uint32_t readback;
+	int ret;
+
+	ret = init_dac();
+	if (ret == -ENODEV) {
+		TC_PRINT("No io-channel named 'dac1' available for testing.\n");
+		ztest_test_skip();
+		return;
+	}
+
+	ret = dac_reset_value_set_dt(&dac_spec, value);
+	if (ret == -ENOSYS) {
+		TC_PRINT("DAC driver does not support reset values.\n");
+		ztest_test_skip();
+		return;
+	}
+	zassert_ok(ret, "dac_reset_value_set_dt() failed with code %d", ret);
+
+	ret = dac_reset_value_get_dt(&dac_spec, &readback);
+	zassert_ok(ret, "dac_reset_value_get_dt() failed with code %d", ret);
+	zassert_equal(readback, value, "Read back %u, expected %u", readback, value);
+}
+#endif /* CONFIG_DAC_RESET_VALUE */
+
 static void *dac_setup(void)
 {
 	k_object_access_grant(dac_spec.dev, k_current_get());

@@ -468,6 +468,18 @@ typedef int (*dac_api_write_value)(const struct device *dev,
 typedef int (*dac_api_read_value)(const struct device *dev, uint8_t channel, uint32_t *value);
 
 /**
+ * @brief Type definition of DAC API function for setting a channel reset value.
+ * See dac_reset_value_set() for argument descriptions.
+ */
+typedef int (*dac_api_reset_value_set)(const struct device *dev, uint8_t channel, uint32_t value);
+
+/**
+ * @brief Type definition of DAC API function for reading a channel reset value.
+ * See dac_reset_value_get() for argument descriptions.
+ */
+typedef int (*dac_api_reset_value_get)(const struct device *dev, uint8_t channel, uint32_t *value);
+
+/**
  * @driver_ops{DAC}
  */
 __subsystem struct dac_driver_api {
@@ -477,6 +489,18 @@ __subsystem struct dac_driver_api {
 	dac_api_write_value   write_value;
 	/** @driver_ops_optional @copybrief dac_read_value */
 	dac_api_read_value read_value;
+#if defined(CONFIG_DAC_RESET_VALUE) || defined(__DOXYGEN__)
+	/**
+	 * @driver_ops_optional @copybrief dac_reset_value_set
+	 * @kconfig_dep{CONFIG_DAC_RESET_VALUE}
+	 */
+	dac_api_reset_value_set reset_value_set;
+	/**
+	 * @driver_ops_optional @copybrief dac_reset_value_get
+	 * @kconfig_dep{CONFIG_DAC_RESET_VALUE}
+	 */
+	dac_api_reset_value_get reset_value_get;
+#endif
 };
 
 /** @} */
@@ -606,6 +630,115 @@ static inline int dac_read_value_dt(const struct dac_dt_spec *spec, uint32_t *va
 	}
 
 	return dac_read_value(spec->dev, spec->channel_id, value);
+}
+
+/**
+ * @brief Set the value a DAC channel restores at power-up or reset
+ *
+ * Stores the value in the non-volatile memory of the device. The current
+ * output of the channel is not changed; use dac_write_value() to also apply
+ * the value immediately. Non-volatile memory typically has limited write
+ * endurance and long write times, so this is intended for infrequently changed
+ * values such as calibration settings. This is optional functionality that is
+ * not supported by all drivers.
+ *
+ * @kconfig_dep{CONFIG_DAC_RESET_VALUE}
+ *
+ * @param dev         Pointer to the device structure for the driver instance.
+ * @param channel     Number of the channel to be used.
+ * @param value       Value to restore at reset, in the units of dac_write_value().
+ *
+ * @retval 0        On success.
+ * @retval -EINVAL  If a parameter with an invalid value has been provided.
+ * @retval -ENOSYS  If reset values are not supported by the driver.
+ * @retval -errno   Another negative error code on failure.
+ */
+__syscall int dac_reset_value_set(const struct device *dev, uint8_t channel, uint32_t value);
+
+/**
+ * @brief Read the value a DAC channel restores at power-up or reset
+ *
+ * This is optional functionality that is not supported by all drivers.
+ *
+ * @kconfig_dep{CONFIG_DAC_RESET_VALUE}
+ *
+ * @param dev         Pointer to the device structure for the driver instance.
+ * @param channel     Number of the channel to be read.
+ * @param[out] value  Value restored at reset, in the units of dac_write_value().
+ *
+ * @retval 0        On success.
+ * @retval -EINVAL  If a parameter with an invalid value has been provided.
+ * @retval -ENOSYS  If reset values are not supported by the driver.
+ * @retval -errno   Another negative error code on failure.
+ */
+__syscall int dac_reset_value_get(const struct device *dev, uint8_t channel, uint32_t *value);
+
+#ifdef CONFIG_DAC_RESET_VALUE
+static inline int z_impl_dac_reset_value_set(const struct device *dev, uint8_t channel,
+					     uint32_t value)
+{
+	const struct dac_driver_api *api = DEVICE_API_GET(dac, dev);
+
+	if (api->reset_value_set == NULL) {
+		return -ENOSYS;
+	}
+
+	return api->reset_value_set(dev, channel, value);
+}
+
+static inline int z_impl_dac_reset_value_get(const struct device *dev, uint8_t channel,
+					     uint32_t *value)
+{
+	const struct dac_driver_api *api = DEVICE_API_GET(dac, dev);
+
+	if (api->reset_value_get == NULL) {
+		return -ENOSYS;
+	}
+
+	return api->reset_value_get(dev, channel, value);
+}
+#endif /* CONFIG_DAC_RESET_VALUE */
+
+/**
+ * @brief Set the reset value of a DAC channel from a struct dac_dt_spec.
+ *
+ * @kconfig_dep{CONFIG_DAC_RESET_VALUE}
+ *
+ * @param spec   DAC specification from Devicetree.
+ * @param value  Value to restore at reset.
+ *
+ * @return A value from dac_reset_value_set() or -ENOTSUP if information from
+ * Devicetree is not valid.
+ * @see dac_reset_value_set()
+ */
+static inline int dac_reset_value_set_dt(const struct dac_dt_spec *spec, uint32_t value)
+{
+	if (!spec->channel_cfg_dt_node_exists) {
+		return -ENOTSUP;
+	}
+
+	return dac_reset_value_set(spec->dev, spec->channel_id, value);
+}
+
+/**
+ * @brief Read the reset value of a DAC channel from a struct dac_dt_spec.
+ *
+ * @kconfig_dep{CONFIG_DAC_RESET_VALUE}
+ *
+ * @param spec        DAC specification from Devicetree.
+ * @param[out] value  Value restored at reset.
+ *
+ * @return A value from dac_reset_value_get() or -ENOTSUP if information from
+ * Devicetree is not valid.
+ * @see dac_reset_value_get()
+ */
+static inline int dac_reset_value_get_dt(const struct dac_dt_spec *spec, uint32_t *value)
+{
+	if (!spec->channel_cfg_dt_node_exists) {
+		return -ENOTSUP;
+	}
+
+	return dac_reset_value_get(spec->dev, spec->channel_id, value);
 }
 
 /**
