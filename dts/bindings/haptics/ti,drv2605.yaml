@@ -59,6 +59,15 @@ properties:
     description: |
       Sets a clamp so that the automatic overdrive is bounded. Defaults to the
       device reset value.
+  lra-resonance-hz:
+    type: int
+    min: 80
+    max: 1000
+    description: |
+      Resonance frequency of the LRA, in Hz. Sets the initial drive time guess for closed-loop
+      operation and, on the DRV2605L, the drive frequency for open-loop operation. LRAs only
+      respond strongly close to resonance, so this should match the actuator. When omitted, the
+      device reset values are used (open-loop drive at ~199 Hz).
   en-gpios:
     type: phandle-array
     description: GPIO to enable and disable the device.

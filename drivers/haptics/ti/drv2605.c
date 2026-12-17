@@ -122,6 +122,10 @@ LOG_MODULE_REGISTER(DRV2605, CONFIG_HAPTICS_LOG_LEVEL);
 #define DRV2605_REG_BATT_VOLTAGE_MONITOR 0x21
 #define DRV2605_VBAT_STEP_UV             (5600000 / 255)
 
+#define DRV2605_REG_LRA_OPEN_LOOP_PERIOD 0x20
+#define DRV2605_OL_LRA_PERIOD            GENMASK(6, 0)
+#define DRV2605_OL_LRA_PERIOD_STEP_NS    98460
+
 #define DRV2605_REG_LRA_RESONANCE_PERIOD 0x22
 
 #define DRV2605_POWER_UP_DELAY_US 250
@@ -141,6 +145,7 @@ struct drv2605_config {
 	uint8_t auto_cal_time;
 	uint8_t drive_time;
 	bool actuator_mode;
+	uint16_t lra_resonance_hz;
 };
 
 struct drv2605_data {
@@ -148,6 +153,7 @@ struct drv2605_data {
 	struct k_work rtp_work;
 	const struct drv2605_rtp_data *rtp_data;
 	enum drv2605_mode mode;
+	uint8_t device_id;
 };
 
 static inline int drv2605_haptic_config_audio(const struct device *dev)
@@ -410,6 +416,42 @@ static int drv2605_start_output(const struct device *dev)
 	return 0;
 }
 
+static int drv2605_lra_frequency_config(const struct device *dev)
+{
+	const struct drv2605_config *config = dev->config;
+	struct drv2605_data *data = dev->data;
+	uint32_t half_period_us;
+	uint32_t value;
+	int ret;
+
+	if (config->lra_resonance_hz == 0U) {
+		return 0;
+	}
+
+	/* Initial guess for closed-loop drive, half the LRA period: 0.5 ms + DRIVE_TIME * 0.1 ms */
+	half_period_us = USEC_PER_SEC / (2U * config->lra_resonance_hz);
+	value = (half_period_us > 500U) ? DIV_ROUND_CLOSEST(half_period_us - 500U, 100U) : 0U;
+	value = MIN(value, FIELD_GET(DRV2605_DRIVE_TIME, DRV2605_DRIVE_TIME));
+
+	ret = i2c_reg_update_byte_dt(&config->i2c, DRV2605_REG_CONTROL1, DRV2605_DRIVE_TIME,
+				     FIELD_PREP(DRV2605_DRIVE_TIME, value));
+	if (ret < 0) {
+		return ret;
+	}
+
+	/* Open-loop drive period, only present on the DRV2605L */
+	if (data->device_id != DRV2605_DEVICE_ID_DRV2605L) {
+		return 0;
+	}
+
+	value = DIV_ROUND_CLOSEST(NSEC_PER_SEC / config->lra_resonance_hz,
+				  DRV2605_OL_LRA_PERIOD_STEP_NS);
+	value = CLAMP(value, 1U, FIELD_GET(DRV2605_OL_LRA_PERIOD, DRV2605_OL_LRA_PERIOD));
+
+	return i2c_reg_write_byte_dt(&config->i2c, DRV2605_REG_LRA_OPEN_LOOP_PERIOD,
+				     FIELD_PREP(DRV2605_OL_LRA_PERIOD, value));
+}
+
 static int drv2605_hw_config(const struct device *dev)
 {
 	const struct drv2605_config *config = dev->config;
@@ -441,6 +483,11 @@ static int drv2605_hw_config(const struct device *dev)
 	if (config->actuator_mode == DRV2605_ACTUATOR_MODE_LRA) {
 		ret = i2c_reg_update_byte_dt(&config->i2c, DRV2605_REG_CONTROL3,
 					     DRV2605_LRA_OPEN_LOOP, DRV2605_LRA_OPEN_LOOP);
+		if (ret < 0) {
+			return ret;
+		}
+
+		ret = drv2605_lra_frequency_config(dev);
 		if (ret < 0) {
 			return ret;
 		}
@@ -486,6 +533,7 @@ static int drv2605_reset(const struct device *dev)
 static int drv2605_check_devid(const struct device *dev)
 {
 	const struct drv2605_config *config = dev->config;
+	struct drv2605_data *data = dev->data;
 	uint8_t value;
 	int ret;
 
@@ -506,6 +554,7 @@ static int drv2605_check_devid(const struct device *dev)
 	}
 
 	LOG_DBG("Found DRV2605, DEVID: 0x%x", value);
+	data->device_id = value;
 
 	return 0;
 }
@@ -686,6 +735,7 @@ static DEVICE_API(haptics, drv2605_driver_api) = {
 		.feedback_brake_factor = DT_INST_ENUM_IDX(inst, feedback_brake_factor),            \
 		.loop_gain = DT_INST_ENUM_IDX(inst, loop_gain),                                    \
 		.actuator_mode = DT_INST_ENUM_IDX(inst, actuator_mode),                            \
+		.lra_resonance_hz = DT_INST_PROP_OR(inst, lra_resonance_hz, 0),                    \
 		.rated_voltage = DRV2605_CALCULATE_VOLTAGE(DT_INST_PROP(inst, vib_rated_mv)),      \
 		.overdrive_clamp_voltage =                                                         \
 			DRV2605_CALCULATE_VOLTAGE(DT_INST_PROP(inst, vib_overdrive_mv)),           \
