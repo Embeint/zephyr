@@ -68,6 +68,11 @@ New APIs and options
   * :c:func:`base64url_encode` and :c:func:`base64url_decode` for the URL and filename safe
     alphabet of RFC 4648 section 5.
 
+* DAC
+
+  * :c:func:`dac_read_value` and :c:func:`dac_read_value_dt` for reading back the current value of
+    a DAC channel, on drivers that support it.
+
 .. zephyr-keep-sorted-stop
 
 .. _boards_added_in_zephyr_4_6:
