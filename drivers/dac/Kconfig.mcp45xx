@@ -1,0 +1,30 @@
+# Copyright (c) 2026 Embeint Holdings Pty Ltd
+# SPDX-License-Identifier: Apache-2.0
+
+config DAC_MCP45XX
+	bool "Microchip MCP45XX/MCP46XX digital potentiometer driver"
+	default y
+	depends on DT_HAS_MICROCHIP_MCP4531_ENABLED || DT_HAS_MICROCHIP_MCP4532_ENABLED || \
+		   DT_HAS_MICROCHIP_MCP4541_ENABLED || DT_HAS_MICROCHIP_MCP4542_ENABLED || \
+		   DT_HAS_MICROCHIP_MCP4551_ENABLED || DT_HAS_MICROCHIP_MCP4552_ENABLED || \
+		   DT_HAS_MICROCHIP_MCP4561_ENABLED || DT_HAS_MICROCHIP_MCP4562_ENABLED || \
+		   DT_HAS_MICROCHIP_MCP4631_ENABLED || DT_HAS_MICROCHIP_MCP4632_ENABLED || \
+		   DT_HAS_MICROCHIP_MCP4641_ENABLED || DT_HAS_MICROCHIP_MCP4642_ENABLED || \
+		   DT_HAS_MICROCHIP_MCP4651_ENABLED || DT_HAS_MICROCHIP_MCP4652_ENABLED || \
+		   DT_HAS_MICROCHIP_MCP4661_ENABLED || DT_HAS_MICROCHIP_MCP4662_ENABLED
+	select I2C
+	help
+	  Enable the driver for the Microchip MCP45XX and MCP46XX I2C digital
+	  potentiometers and rheostats. The DAC output value sets the volatile
+	  wiper position. The nonvolatile wiper of the MCP454X, MCP456X,
+	  MCP464X and MCP466X is accessed through the reset value API.
+
+if DAC_MCP45XX
+
+config DAC_MCP45XX_INIT_PRIORITY
+	int "Init priority"
+	default 80
+	help
+	  Microchip MCP45XX/MCP46XX device driver initialization priority.
+
+endif # DAC_MCP45XX

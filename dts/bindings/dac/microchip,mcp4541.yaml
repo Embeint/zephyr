@@ -1,0 +1,8 @@
+# Copyright (c) 2026 Embeint Holdings Pty Ltd
+# SPDX-License-Identifier: Apache-2.0
+
+description: Microchip MCP4541 7-bit single I2C digital potentiometer with nonvolatile memory
+
+compatible: "microchip,mcp4541"
+
+include: microchip,mcp45xx-base.yaml
