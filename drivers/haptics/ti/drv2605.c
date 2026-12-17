@@ -410,37 +410,6 @@ static int drv2605_start_output(const struct device *dev)
 	return 0;
 }
 
-#ifdef CONFIG_PM_DEVICE
-static int drv2605_pm_action(const struct device *dev, enum pm_device_action action)
-{
-	const struct drv2605_config *config = dev->config;
-
-	switch (action) {
-	case PM_DEVICE_ACTION_RESUME:
-		return i2c_reg_update_byte_dt(&config->i2c, DRV2605_REG_MODE, DRV2605_STANDBY, 0);
-	case PM_DEVICE_ACTION_SUSPEND:
-		return i2c_reg_update_byte_dt(&config->i2c, DRV2605_REG_MODE, DRV2605_STANDBY,
-					      DRV2605_STANDBY);
-	case PM_DEVICE_ACTION_TURN_OFF:
-		if (config->en_gpio.port != NULL) {
-			gpio_pin_set_dt(&config->en_gpio, 0);
-		}
-
-		break;
-	case PM_DEVICE_ACTION_TURN_ON:
-		if (config->en_gpio.port != NULL) {
-			gpio_pin_set_dt(&config->en_gpio, 1);
-		}
-
-		break;
-	default:
-		return -ENOTSUP;
-	}
-
-	return 0;
-}
-#endif
-
 static int drv2605_hw_config(const struct device *dev)
 {
 	const struct drv2605_config *config = dev->config;
@@ -541,28 +510,21 @@ static int drv2605_check_devid(const struct device *dev)
 	return 0;
 }
 
-static int drv2605_gpio_config(const struct device *dev)
+static int drv2605_gpio_configure(const struct device *dev, gpio_flags_t en_flags,
+				  gpio_flags_t trig_flags)
 {
 	const struct drv2605_config *config = dev->config;
 	int ret;
 
 	if (config->en_gpio.port != NULL) {
-		if (!gpio_is_ready_dt(&config->en_gpio)) {
-			return -ENODEV;
-		}
-
-		ret = gpio_pin_configure_dt(&config->en_gpio, GPIO_OUTPUT_ACTIVE);
+		ret = gpio_pin_configure_dt(&config->en_gpio, en_flags);
 		if (ret < 0) {
 			return ret;
 		}
 	}
 
 	if (config->in_trig_gpio.port != NULL) {
-		if (!gpio_is_ready_dt(&config->in_trig_gpio)) {
-			return -ENODEV;
-		}
-
-		ret = gpio_pin_configure_dt(&config->in_trig_gpio, GPIO_OUTPUT_INACTIVE);
+		ret = gpio_pin_configure_dt(&config->in_trig_gpio, trig_flags);
 		if (ret < 0) {
 			return ret;
 		}
@@ -571,46 +533,136 @@ static int drv2605_gpio_config(const struct device *dev)
 	return 0;
 }
 
-static int drv2605_init(const struct device *dev)
+static int drv2605_enable(const struct device *dev, bool enable)
 {
 	const struct drv2605_config *config = dev->config;
+	int ret;
+
+	if (config->en_gpio.port == NULL) {
+		return 0;
+	}
+
+	ret = gpio_pin_set_dt(&config->en_gpio, enable ? 1 : 0);
+	if ((ret == 0) && enable) {
+		k_usleep(DRV2605_POWER_UP_DELAY_US);
+	}
+
+	return ret;
+}
+
+static int drv2605_set_standby(const struct device *dev, bool standby)
+{
+	const struct drv2605_config *config = dev->config;
+
+	return i2c_reg_update_byte_dt(&config->i2c, DRV2605_REG_MODE, DRV2605_STANDBY,
+				      standby ? DRV2605_STANDBY : 0);
+}
+
+static int drv2605_power_up(const struct device *dev)
+{
 	struct drv2605_data *data = dev->data;
 	int ret;
 
-	data->dev = dev;
-
+	/* Supply has just been applied, registers hold their reset values */
 	k_usleep(DRV2605_POWER_UP_DELAY_US);
 
-	if (!i2c_is_ready_dt(&config->i2c)) {
-		return -ENODEV;
+	ret = drv2605_gpio_configure(dev, GPIO_OUTPUT_INACTIVE, GPIO_OUTPUT_INACTIVE);
+	if (ret < 0) {
+		LOG_DBG("Failed to configure GPIOs: %d", ret);
+		return ret;
 	}
 
-	k_work_init(&data->rtp_work, drv2605_rtp_work_handler);
-
-	ret = drv2605_gpio_config(dev);
+	/* I2C is only accessible while EN is asserted */
+	ret = drv2605_enable(dev, true);
 	if (ret < 0) {
-		LOG_DBG("Failed to allocate GPIOs: %d", ret);
 		return ret;
 	}
 
 	ret = drv2605_check_devid(dev);
 	if (ret < 0) {
-		return ret;
+		goto disable;
 	}
 
 	ret = drv2605_reset(dev);
 	if (ret < 0) {
 		LOG_DBG("Failed to reset device: %d", ret);
-		return ret;
+		goto disable;
 	}
+
+	data->mode = DRV2605_MODE_INTERNAL_TRIGGER;
 
 	ret = drv2605_hw_config(dev);
 	if (ret < 0) {
 		LOG_DBG("Failed to configure device: %d", ret);
-		return ret;
+		goto disable;
 	}
 
-	return 0;
+	/* Leave the device suspended, register contents are retained while EN is low */
+	ret = drv2605_set_standby(dev, true);
+
+disable:
+	(void)drv2605_enable(dev, false);
+
+	return ret;
+}
+
+static int drv2605_pm_action(const struct device *dev, enum pm_device_action action)
+{
+	struct drv2605_data *data = dev->data;
+	struct k_work_sync sync;
+	int ret;
+
+	switch (action) {
+	case PM_DEVICE_ACTION_TURN_ON:
+		return drv2605_power_up(dev);
+	case PM_DEVICE_ACTION_RESUME:
+		ret = drv2605_enable(dev, true);
+		if (ret < 0) {
+			return ret;
+		}
+
+		return drv2605_set_standby(dev, false);
+	case PM_DEVICE_ACTION_SUSPEND:
+		(void)k_work_cancel_sync(&data->rtp_work, &sync);
+
+		ret = drv2605_set_standby(dev, true);
+		if (ret < 0) {
+			return ret;
+		}
+
+		return drv2605_enable(dev, false);
+	case PM_DEVICE_ACTION_TURN_OFF:
+		/* Supply is about to be removed, avoid back-powering the device */
+		ret = drv2605_gpio_configure(dev, GPIO_DISCONNECTED, GPIO_DISCONNECTED);
+
+		return (ret == -ENOTSUP) ? 0 : ret;
+	default:
+		return -ENOTSUP;
+	}
+}
+
+static int drv2605_init(const struct device *dev)
+{
+	const struct drv2605_config *config = dev->config;
+	struct drv2605_data *data = dev->data;
+
+	data->dev = dev;
+
+	if (!i2c_is_ready_dt(&config->i2c)) {
+		return -ENODEV;
+	}
+
+	if ((config->en_gpio.port != NULL) && !gpio_is_ready_dt(&config->en_gpio)) {
+		return -ENODEV;
+	}
+
+	if ((config->in_trig_gpio.port != NULL) && !gpio_is_ready_dt(&config->in_trig_gpio)) {
+		return -ENODEV;
+	}
+
+	k_work_init(&data->rtp_work, drv2605_rtp_work_handler);
+
+	return pm_device_driver_init(dev, drv2605_pm_action);
 }
 
 static int drv2605_select_source(const struct device *dev, const enum haptics_source src,
