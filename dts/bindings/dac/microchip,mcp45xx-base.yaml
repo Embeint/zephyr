@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Embeint Holdings Pty Ltd
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Common properties of the Microchip MCP45XX/MCP46XX I2C digital
+  potentiometers and rheostats.
+
+  The devices have one (MCP45XX) or two (MCP46XX) resistor networks, each
+  with a 7-bit (129 tap) or 8-bit (257 tap) wiper. Devices with nonvolatile
+  memory (MCP454X, MCP456X, MCP464X, MCP466X) load the wipers from EEPROM at
+  power-up, volatile devices load mid-scale.
+
+  The I2C address is 0b0101 followed by the address pins:
+    MCP45X1: 0b010111 + A0 (0x2e-0x2f)
+    MCP45X2, MCP46X2: 0b01011 + A1:A0 (0x2c-0x2f)
+    MCP46X1: 0b0101 + A2:A1:A0 (0x28-0x2f)
+
+include: [dac-controller.yaml, i2c-device.yaml]
+
+properties:
+  "#io-channel-cells":
+    const: 1
+
+io-channel-cells:
+  - output

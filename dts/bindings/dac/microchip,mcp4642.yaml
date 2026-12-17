@@ -1,0 +1,8 @@
+# Copyright (c) 2026 Embeint Holdings Pty Ltd
+# SPDX-License-Identifier: Apache-2.0
+
+description: Microchip MCP4642 7-bit dual I2C digital rheostat with nonvolatile memory
+
+compatible: "microchip,mcp4642"
+
+include: microchip,mcp45xx-base.yaml
