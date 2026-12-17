@@ -208,14 +208,78 @@ static inline int tmp11x_device_id_check(const struct device *dev, uint16_t *id)
 	return 0;
 }
 
+#ifdef CONFIG_TMP11X_ONE_SHOT_MODE
+static int tmp11x_one_shot_conversion(const struct device *dev)
+{
+	k_timepoint_t timeout;
+	uint32_t conv_us;
+	uint16_t cfg_reg;
+	int rc;
+
+	/* Reading the configuration also clears any stale data ready flag */
+	rc = tmp11x_reg_read(dev, TMP11X_REG_CFGR, &cfg_reg);
+	if (rc < 0) {
+		return rc;
+	}
+
+	/* Start a single conversion, sensor returns to shutdown mode afterwards */
+	cfg_reg &= ~TMP11X_CFGR_MODE;
+	cfg_reg |= TMP11X_MODE_ONE_SHOT;
+	rc = tmp11x_reg_write(dev, TMP11X_REG_CFGR, cfg_reg);
+	if (rc < 0) {
+		return rc;
+	}
+
+	/* Typical conversion time is 15.5 ms per averaged sample */
+	switch (cfg_reg & TMP11X_CFGR_AVG) {
+	case TMP11X_AVG_1_SAMPLE:
+		conv_us = 15500;
+		break;
+	case TMP11X_AVG_8_SAMPLES:
+		conv_us = 125000;
+		break;
+	case TMP11X_AVG_32_SAMPLES:
+		conv_us = 500000;
+		break;
+	default:
+		conv_us = 1000000;
+		break;
+	}
+	k_sleep(K_USEC(conv_us));
+
+	/* Allow up to double the typical conversion time */
+	timeout = sys_timepoint_calc(K_USEC(conv_us));
+	do {
+		rc = tmp11x_reg_read(dev, TMP11X_REG_CFGR, &cfg_reg);
+		if (rc < 0) {
+			return rc;
+		}
+		if ((cfg_reg & TMP11X_CFGR_DATA_READY) != 0) {
+			return 0;
+		}
+		k_sleep(K_MSEC(1));
+	} while (!sys_timepoint_expired(timeout));
+
+	LOG_ERR("%s: One-shot conversion timed out", dev->name);
+	return -ETIMEDOUT;
+}
+#endif /* CONFIG_TMP11X_ONE_SHOT_MODE */
+
 static int tmp11x_sample_fetch(const struct device *dev, enum sensor_channel chan)
 {
 	struct tmp11x_data *drv_data = dev->data;
 	uint16_t value;
-	uint16_t cfg_reg = 0;
 	int rc;
 
 	__ASSERT_NO_MSG(chan == SENSOR_CHAN_ALL || chan == SENSOR_CHAN_AMBIENT_TEMP);
+
+#ifdef CONFIG_TMP11X_ONE_SHOT_MODE
+	rc = tmp11x_one_shot_conversion(dev);
+	if (rc < 0) {
+		return rc;
+	}
+#else
+	uint16_t cfg_reg = 0;
 
 	/* Make sure that a data is available */
 	rc = tmp11x_reg_read(dev, TMP11X_REG_CFGR, &cfg_reg);
@@ -228,6 +292,7 @@ static int tmp11x_sample_fetch(const struct device *dev, enum sensor_channel cha
 		LOG_DBG("%s: no data ready", dev->name);
 		return -EBUSY;
 	}
+#endif /* CONFIG_TMP11X_ONE_SHOT_MODE */
 
 	/* Get the most recent temperature measurement */
 	rc = tmp11x_reg_read(dev, TMP11X_REG_TEMP, &value);
@@ -582,6 +647,14 @@ static int tmp11x_init(const struct device *dev)
 		return rc;
 	}
 
+	if (IS_ENABLED(CONFIG_TMP11X_ONE_SHOT_MODE)) {
+		/* Sensor stays in shutdown mode until a sample is fetched */
+		rc = tmp11x_write_config(dev, TMP11X_CFGR_MODE, TMP11X_MODE_SHUTDOWN);
+		if (rc < 0) {
+			return rc;
+		}
+	}
+
 #ifdef CONFIG_TMP11X_TRIGGER
 	drv_data->dev = dev;
 	rc = tmp11x_init_interrupt(dev);
@@ -603,6 +676,11 @@ static int tmp11x_pm_control(const struct device *dev, enum pm_device_action act
 	switch (action) {
 	case PM_DEVICE_ACTION_RESUME: {
 		const struct tmp11x_dev_config *cfg = dev->config;
+
+		if (IS_ENABLED(CONFIG_TMP11X_ONE_SHOT_MODE)) {
+			/* Sensor stays in shutdown mode between one-shot conversions */
+			break;
+		}
 
 		ret = tmp11x_write_config(dev, TMP11X_CFGR_CONV, cfg->odr);
 		if (ret < 0) {
