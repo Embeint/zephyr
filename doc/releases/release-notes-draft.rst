@@ -50,6 +50,11 @@ API Changes
 Removed APIs and options
 ========================
 
+* DAC
+
+  * The ``dac_emul_value_get`` function and the ``zephyr/drivers/dac/dac_emul.h`` header have been
+    removed. Values written to the emulated DAC can be read back with :c:func:`dac_read_value`.
+
 Deprecated APIs and options
 ===========================
 
