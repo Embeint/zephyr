@@ -18,4 +18,14 @@ thread_priority = 10
 thread_stack_size = 1024
 source "drivers/sensor/Kconfig.trigger_template"
 
+config TMP11X_ONE_SHOT_MODE
+	bool "One-shot mode sampling"
+	depends on !TMP11X_TRIGGER
+	help
+	  Keep the sensor in shutdown mode, triggering a single one-shot
+	  conversion on each sample fetch and waiting for the result, instead
+	  of reading the latest result of continuous conversions. This reduces
+	  power consumption for infrequent sampling. The ODR is not used in
+	  this mode.
+
 endif
