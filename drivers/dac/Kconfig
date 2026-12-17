@@ -23,6 +23,13 @@ config DAC_SHELL
 	help
 	  Enable DAC related shell commands.
 
+config DAC_RESET_VALUE
+	bool "DAC channel reset value API"
+	help
+	  Enable the API for setting and reading the value a DAC channel
+	  restores at power-up or reset, for devices that store it in
+	  non-volatile memory.
+
 config DAC_INIT_PRIORITY
 	int "DAC init priority"
 	default KERNEL_INIT_PRIORITY_DEVICE

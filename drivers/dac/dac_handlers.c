@@ -50,3 +50,34 @@ static inline int z_vrfy_dac_read_value(const struct device *dev, uint8_t channe
 	return ret;
 }
 #include <zephyr/syscalls/dac_read_value_mrsh.c>
+
+#ifdef CONFIG_DAC_RESET_VALUE
+static inline int z_vrfy_dac_reset_value_set(const struct device *dev, uint8_t channel,
+					     uint32_t value)
+{
+	/* reset_value_set is optional, the implementation returns -ENOSYS if absent */
+	K_OOPS(K_SYSCALL_OBJ(dev, K_OBJ_DRIVER_DAC));
+
+	return z_impl_dac_reset_value_set(dev, channel, value);
+}
+#include <zephyr/syscalls/dac_reset_value_set_mrsh.c>
+
+static inline int z_vrfy_dac_reset_value_get(const struct device *dev, uint8_t channel,
+					     uint32_t *value)
+{
+	uint32_t val;
+	int ret;
+
+	/* reset_value_get is optional, the implementation returns -ENOSYS if absent */
+	K_OOPS(K_SYSCALL_OBJ(dev, K_OBJ_DRIVER_DAC));
+	K_OOPS(K_SYSCALL_MEMORY_WRITE(value, sizeof(*value)));
+
+	ret = z_impl_dac_reset_value_get(dev, channel, &val);
+	if (ret == 0) {
+		K_OOPS(k_usermode_to_copy(value, &val, sizeof(val)));
+	}
+
+	return ret;
+}
+#include <zephyr/syscalls/dac_reset_value_get_mrsh.c>
+#endif /* CONFIG_DAC_RESET_VALUE */

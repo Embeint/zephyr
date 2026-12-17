@@ -77,6 +77,9 @@ New APIs and options
 
   * :c:func:`dac_read_value` and :c:func:`dac_read_value_dt` for reading back the current value of
     a DAC channel, on drivers that support it.
+  * :c:func:`dac_reset_value_set` and :c:func:`dac_reset_value_get`, with their ``_dt`` variants,
+    for the value a DAC channel restores at power-up or reset. Enabled by
+    :kconfig:option:`CONFIG_DAC_RESET_VALUE`.
 
 .. zephyr-keep-sorted-stop
 
