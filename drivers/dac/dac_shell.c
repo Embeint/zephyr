@@ -119,6 +119,58 @@ static int cmd_read_value(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#ifdef CONFIG_DAC_RESET_VALUE
+static int cmd_reset_value_set(const struct shell *sh, size_t argc, char **argv)
+{
+	const struct device *dac;
+	uint8_t channel;
+	uint32_t value;
+	int err;
+
+	dac = shell_device_get_binding(argv[args_indx.device]);
+	if (!dac) {
+		shell_error(sh, "DAC device not found");
+		return -EINVAL;
+	}
+
+	channel = strtoul(argv[args_indx.channel], NULL, 0);
+	value = strtoul(argv[args_indx.value], NULL, 0);
+
+	err = dac_reset_value_set(dac, channel, value);
+	if (err) {
+		shell_error(sh, "Failed to set DAC reset value (err %d)", err);
+		return err;
+	}
+
+	return 0;
+}
+
+static int cmd_reset_value_get(const struct shell *sh, size_t argc, char **argv)
+{
+	const struct device *dac;
+	uint8_t channel;
+	uint32_t value;
+	int err;
+
+	dac = shell_device_get_binding(argv[args_indx.device]);
+	if (!dac) {
+		shell_error(sh, "DAC device not found");
+		return -EINVAL;
+	}
+
+	channel = strtoul(argv[args_indx.channel], NULL, 0);
+
+	err = dac_reset_value_get(dac, channel, &value);
+	if (err) {
+		shell_error(sh, "Failed to read DAC reset value (err %d)", err);
+		return err;
+	}
+
+	shell_print(sh, "%u", value);
+	return 0;
+}
+#endif /* CONFIG_DAC_RESET_VALUE */
+
 static bool device_is_dac(const struct device *dev)
 {
 	return DEVICE_API_IS(dac, dev);
@@ -149,6 +201,12 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(read_value, &dsub_device_name,
 		      SHELL_HELP("Read back DAC value", "<device> <channel>"), cmd_read_value, 3,
 		      0),
+	SHELL_COND_CMD_ARG(CONFIG_DAC_RESET_VALUE, reset_value_set, &dsub_device_name,
+			   SHELL_HELP("Set DAC channel reset value", "<device> <channel> <value>"),
+			   cmd_reset_value_set, 4, 0),
+	SHELL_COND_CMD_ARG(CONFIG_DAC_RESET_VALUE, reset_value_get, &dsub_device_name,
+			   SHELL_HELP("Read DAC channel reset value", "<device> <channel>"),
+			   cmd_reset_value_get, 3, 0),
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(dac, &dac_cmds, "DAC shell commands", NULL);

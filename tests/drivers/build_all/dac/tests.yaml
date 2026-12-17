@@ -9,6 +9,14 @@ tests:
     platform_allow:
       - native_sim
     extra_args: "CONFIG_GPIO=y"
+  drivers.dac.reset_value.build:
+    platform_allow:
+      - native_sim
+    extra_configs:
+      - CONFIG_GPIO=y
+      - CONFIG_DAC_RESET_VALUE=y
+      - CONFIG_SHELL=y
+      - CONFIG_DAC_SHELL=y
   drivers.dac.mcux.build:
     platform_allow: frdm_k22f
   drivers.dac.mcux32.build:
