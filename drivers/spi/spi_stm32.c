@@ -739,6 +739,17 @@ static int spi_stm32_shift_fifo(SPI_TypeDef *spi, struct spi_stm32_data *data)
 }
 #endif /* DT_HAS_COMPAT_STATUS_OKAY(st_stm32h7_spi) */
 
+/* Whether the current transfer is interrupt driven */
+static inline bool spi_stm32_irq_mode(const struct spi_stm32_data *data)
+{
+#ifdef CONFIG_SPI_STM32_INTERRUPT
+	return !data->polled;
+#else
+	ARG_UNUSED(data);
+	return false;
+#endif /* CONFIG_SPI_STM32_INTERRUPT */
+}
+
 /* Shift a SPI frame as controller. */
 static int spi_stm32_shift_m(SPI_TypeDef *spi, struct spi_stm32_data *data)
 {
@@ -751,7 +762,7 @@ static int spi_stm32_shift_m(SPI_TypeDef *spi, struct spi_stm32_data *data)
 
 	uint32_t dir = ll_get_transfer_direction(spi);
 
-	if (IS_ENABLED(CONFIG_SPI_STM32_INTERRUPT)) {
+	if (spi_stm32_irq_mode(data)) {
 		if (dir == STM32_SPI_FULL_DUPLEX) {
 			/* RXNE-driven: TXE interrupt is not enabled for this path.
 			 * Read the received frame, then queue the next TX frame to keep
@@ -784,7 +795,7 @@ static int spi_stm32_shift_m(SPI_TypeDef *spi, struct spi_stm32_data *data)
 			/* Unexpected transfer direction */
 			return -EINVAL;
 		}
-	} else { /* CONFIG_SPI_STM32_INTERRUPT */
+	} else {
 		/* Polling case */
 		if (dir != STM32_SPI_HALF_DUPLEX_RX && data->tx_len != 0U) {
 			while (!ll_tx_is_not_full(spi)) {
@@ -799,7 +810,7 @@ static int spi_stm32_shift_m(SPI_TypeDef *spi, struct spi_stm32_data *data)
 			}
 			data->rx_len -= spi_stm32_read_next_frame(spi, data, 0U);
 		}
-	} /* CONFIG_SPI_STM32_INTERRUPT */
+	}
 
 	return 0;
 }
@@ -912,7 +923,7 @@ static void spi_stm32_msg_start(const struct device *dev, bool is_rx_empty)
 	/* This is turned off in spi_stm32_complete(). */
 	spi_stm32_cs_control(dev, true);
 
-	if (IS_ENABLED(CONFIG_SPI_STM32_INTERRUPT)) {
+	if (spi_stm32_irq_mode(dev->data)) {
 		ll_enable_int_errors(spi);
 
 		if (transfer_dir == STM32_SPI_FULL_DUPLEX) {
@@ -1190,7 +1201,7 @@ static int spi_stm32_half_duplex_switch_direction(const struct device *dev)
 		LL_SPI_StartMasterTransfer(spi);
 #endif /* DT_HAS_COMPAT_STATUS_OKAY(st_stm32h7_spi) */
 
-		if (IS_ENABLED(CONFIG_SPI_STM32_INTERRUPT)) {
+		if (spi_stm32_irq_mode(data)) {
 			ll_enable_int_eot(spi);
 			ll_enable_int_errors(spi);
 			ll_enable_int_rx_not_empty(spi);
@@ -1206,7 +1217,7 @@ static int spi_stm32_half_duplex_switch_direction(const struct device *dev)
 		ll_set_transfer_direction(spi, STM32_SPI_HALF_DUPLEX_TX);
 		LL_SPI_Enable(spi);
 
-		if (IS_ENABLED(CONFIG_SPI_STM32_INTERRUPT)) {
+		if (spi_stm32_irq_mode(data)) {
 			if (!IS_ENABLED(CONFIG_SPI_RTIO)) {
 				ll_enable_int_eot(spi);
 			}
@@ -1246,7 +1257,7 @@ static void spi_stm32_complete(const struct device *dev, int status)
 	}
 #endif /* CONFIG_SPI_RTIO */
 
-	if (IS_ENABLED(CONFIG_SPI_STM32_INTERRUPT)) {
+	if (spi_stm32_irq_mode(data)) {
 		ll_disable_int_tx_empty(spi);
 		ll_disable_int_rx_not_empty(spi);
 		ll_disable_int_errors(spi);
@@ -1512,6 +1523,9 @@ static int spi_stm32_configure(const struct device *dev,
 
 	ll_disable_spi(spi);
 	LL_SPI_SetBaudRatePrescaler(spi, scaler[br]);
+#if CONFIG_SPI_STM32_POLL_MAX_US > 0
+	data->bus_frequency = clock >> (br + shift);
+#endif /* CONFIG_SPI_STM32_POLL_MAX_US > 0 */
 
 #if defined(SPI_CFG2_IOSWP)
 	if (cfg->ioswp) {
@@ -2073,6 +2087,22 @@ static int transceive_dma(const struct device *dev,
 #endif /* !CONFIG_SPI_RTIO */
 #endif /* CONFIG_SPI_STM32_DMA */
 
+#if CONFIG_SPI_STM32_POLL_MAX_US > 0
+static size_t spi_buf_set_len(const struct spi_buf_set *bufs)
+{
+	size_t len = 0;
+
+	if (bufs == NULL) {
+		return 0;
+	}
+
+	for (size_t i = 0; i < bufs->count; i++) {
+		len += bufs->buffers[i].len;
+	}
+	return len;
+}
+#endif /* CONFIG_SPI_STM32_POLL_MAX_US > 0 */
+
 static int transceive(const struct device *dev,
 		      const struct spi_config *config,
 		      const struct spi_buf_set *tx_bufs,
@@ -2137,6 +2167,21 @@ static int transceive(const struct device *dev,
 		goto end;
 	}
 
+#if CONFIG_SPI_STM32_POLL_MAX_US > 0
+	if (!asynchronous) {
+		/* Interrupt, DMA and thread wake-up latency dominates short transfers */
+		size_t len = MAX(spi_buf_set_len(tx_bufs), spi_buf_set_len(rx_bufs));
+		uint64_t bits = (uint64_t)(len / bits2bytes(config->operation)) *
+				SPI_WORD_SIZE_GET(config->operation);
+
+		data->polled = (bits * USEC_PER_SEC) <=
+			       ((uint64_t)CONFIG_SPI_STM32_POLL_MAX_US * data->bus_frequency);
+		if (data->polled) {
+			use_dma = false;
+		}
+	}
+#endif /* CONFIG_SPI_STM32_POLL_MAX_US > 0 */
+
 	/* Set buffers info */
 	spi_context_buffers_setup(&data->ctx, tx_bufs, rx_bufs, bits2bytes(config->operation));
 
@@ -2167,7 +2212,7 @@ static int transceive(const struct device *dev,
 
 	spi_stm32_msg_start(dev, rx_bufs == NULL);
 
-	if (IS_ENABLED(CONFIG_SPI_STM32_INTERRUPT)) {
+	if (spi_stm32_irq_mode(data)) {
 		do {
 			ret = spi_context_wait_for_completion(&data->ctx);
 		} while (ret == 0 && spi_stm32_transfer_ongoing(data) && !asynchronous);
@@ -2189,9 +2234,18 @@ static int transceive(const struct device *dev,
 		}
 
 		spi_stm32_complete(dev, ret);
+#ifdef CONFIG_SPI_STM32_INTERRUPT
+		/* Completion was signalled without a waiter, clear it so that the next
+		 * interrupt driven transfer does not return early.
+		 */
+		k_sem_reset(&data->ctx.sync);
+#endif /* CONFIG_SPI_STM32_INTERRUPT */
 	}
 
 end:
+#if CONFIG_SPI_STM32_POLL_MAX_US > 0
+	data->polled = false;
+#endif /* CONFIG_SPI_STM32_POLL_MAX_US > 0 */
 #endif /* CONFIG_SPI_RTIO */
 	if (ret != 0 || !asynchronous || IS_ENABLED(CONFIG_SPI_RTIO)) {
 		spi_stm32_pm_policy_state_lock_put(dev);

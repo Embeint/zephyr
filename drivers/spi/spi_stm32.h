@@ -84,6 +84,12 @@ struct spi_stm32_data {
 	struct stream dma_tx;
 #endif /* CONFIG_SPI_STM32_DMA */
 	bool pm_policy_state_on;
+#ifdef CONFIG_SPI_STM32_INTERRUPT
+	/* Current transfer is performed by polling instead of interrupts */
+	bool polled;
+	/* Bus clock frequency of the installed configuration */
+	uint32_t bus_frequency;
+#endif /* CONFIG_SPI_STM32_INTERRUPT */
 };
 
 #ifdef CONFIG_SPI_STM32_DMA
