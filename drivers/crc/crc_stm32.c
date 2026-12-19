@@ -229,8 +229,26 @@ static int crc_stm32_update(const struct device *dev, struct crc_ctx *ctx, const
 #endif /* CONFIG_CRC_STM32_DMA */
 	const uint8_t *buf = buffer;
 
-	for (size_t i = 0; i < bufsize; i++) {
-		LL_CRC_FeedData8(config->base, buf[i]);
+	/* Feed bytes until the buffer is word aligned */
+	while ((bufsize > 0) && !IS_ALIGNED(buf, sizeof(uint32_t))) {
+		LL_CRC_FeedData8(config->base, *buf++);
+		bufsize--;
+	}
+
+	/*
+	 * Words are processed from the most significant byte, swap the byte order so that
+	 * data is processed in memory order. Input bit reversal is applied per byte, so is
+	 * unaffected by the byte swap.
+	 */
+	while (bufsize >= sizeof(uint32_t)) {
+		LL_CRC_FeedData32(config->base, __REV(*(const uint32_t *)buf));
+		buf += sizeof(uint32_t);
+		bufsize -= sizeof(uint32_t);
+	}
+
+	while (bufsize > 0) {
+		LL_CRC_FeedData8(config->base, *buf++);
+		bufsize--;
 	}
 
 	return 0;
