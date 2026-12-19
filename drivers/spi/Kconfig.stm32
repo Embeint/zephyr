@@ -20,6 +20,18 @@ config SPI_STM32_INTERRUPT
 	help
 	  Enable Interrupt support for the SPI Driver of STM32 family.
 
+config SPI_STM32_POLL_MAX_US
+	int "Maximum transfer duration to perform by polling (us)"
+	depends on SPI_STM32_INTERRUPT && !SPI_RTIO
+	default 0
+	help
+	  Synchronous transfers whose duration on the bus, estimated from the
+	  configured clock frequency, is no longer than this many microseconds
+	  are performed by polling instead of with interrupts or DMA. For
+	  short transfers the interrupt, DMA and thread wake-up latency
+	  exceeds the time spent on the bus, while busy-waiting on slow buses
+	  wastes CPU time. A value of 0 disables polling.
+
 config SPI_STM32_DMA
 	bool "STM32 MCU SPI DMA Support"
 	select DMA
