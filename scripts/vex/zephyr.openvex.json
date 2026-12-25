@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Embeint/zephyr/scripts/vex/zephyr.openvex.json",
   "author": "Embeint Holdings Pty Ltd",
-  "timestamp": "2026-12-25T00:50:36Z",
-  "version": 3,
+  "timestamp": "2026-12-25T00:55:55Z",
+  "version": 4,
   "statements": [
     {
       "vulnerability": {
@@ -305,6 +305,38 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The leak requires the AES tables to be stored with the code in flash. CONFIG_MBEDTLS_AES_ROM_TABLES is disabled by default, so the tables are generated in RAM; ARIA and Camellia, which always use tables in flash, are only built when explicitly enabled. Applications must not enable CONFIG_MBEDTLS_AES_ROM_TABLES for long-term keys and should prefer a hardware AES accelerator where available."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-156772"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable code is the hostapd AP-mode FT (IEEE 802.11r) authentication handling (src/ap/ieee802_11.c and src/ap/wpa_auth_ft.c, CONFIG_IEEE80211R_AP), which the Zephyr hostap integration does not build. The Zephyr CONFIG_IEEE80211R option only enables FT for the station."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-156776"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The EAPOL authenticator state machine is only freed while in use on an AP MLD, where the links share one EAPOL authenticator (CONFIG_IEEE80211BE). The Zephyr hostap integration does not build IEEE 802.11be support, so each BSS has its own EAPOL authenticator and authorizing a station cannot disassociate that same station."
     }
   ]
 }
