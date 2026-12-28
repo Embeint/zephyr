@@ -33,6 +33,7 @@ target_sources(app PRIVATE
   src/suspend.c
   src/unsol_matches.c
 )
+target_sources_ifdef(CONFIG_WIFI_NRF93M1 app PRIVATE src/wifi.c)
 target_include_directories(app PRIVATE
   ${common}/driver
   ${common}/src

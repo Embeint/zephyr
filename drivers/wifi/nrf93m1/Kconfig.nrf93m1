@@ -1,0 +1,67 @@
+# Copyright (c) 2026 Embeint Inc
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig WIFI_NRF93M1
+	bool "Nordic nRF93M1 Wi-Fi scanning"
+	default y
+	depends on DT_HAS_NORDIC_NRF93M1_WIFI_ENABLED
+	depends on MODEM_CELLULAR_SPLIT
+	select NET_L2_WIFI_MGMT
+	select WIFI_OFFLOAD
+	select WIFI_HAS_2_4_GHZ
+	help
+	  Define a Wi-Fi network interface for each nordic,nrf93m1-wifi child
+	  node of a Nordic nRF93M1 modem, which scans for access points with
+	  the modem and supports nothing else. The interface is not started
+	  with the network stack, and holds the modem powered while it is up.
+	  The interface takes no sockets, so must not be the default interface
+	  when the modem's PPP interface is also used, see NET_DEFAULT_IF_PPP.
+	  Each result is reported with a network management event, so results
+	  arriving faster than they are handled are limited by
+	  NET_MGMT_EVENT_QUEUE_SIZE.
+
+if WIFI_NRF93M1
+
+config WIFI_NRF93M1_SCAN_MAX_BSS_CNT
+	int "Access points to scan for"
+	default 10
+	range 4 40
+	help
+	  Number of access points a scan stops at when the scan parameters
+	  ask for no number.
+
+config WIFI_NRF93M1_SCAN_ROUNDS
+	int "Scan rounds"
+	default 1
+	range 1 3
+	help
+	  Number of rounds a scan takes at most, each over every channel
+	  scanned.
+
+config WIFI_NRF93M1_SCAN_ROUND_TIME_S
+	int "Scan round time in seconds"
+	default 5
+	range 1 255
+	help
+	  Time each scan round takes at most.
+
+config WIFI_NRF93M1_SCAN_TIME_MS
+	int "Scan time in milliseconds"
+	default 12000
+	range 5000 255000
+	help
+	  Time a scan takes at most, including the time waited for the
+	  cellular connection to be idle. At least the scan rounds times the
+	  scan round time.
+
+config WIFI_NRF93M1_SCAN_WIFI_PREFERRED
+	bool "Release the cellular connection to scan"
+	help
+	  Release the cellular connection to start a scan at once, rather
+	  than wait for the connection to be idle.
+
+# The scan results come in a burst on the AT command channel
+config MODEM_CMUX_WORK_BUFFER_SIZE_EXTRA
+	default 256
+
+endif # WIFI_NRF93M1

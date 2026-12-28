@@ -1,0 +1,18 @@
+/*
+ * Copyright (c) 2026 Embeint Inc
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&modem_no_periodic {
+	modem_no_periodic_wifi: wifi {
+		compatible = "nordic,nrf93m1-wifi";
+	};
+};
+
+/* Powers the modem while its interface is up */
+&modem_runtime {
+	modem_runtime_wifi: wifi-runtime {
+		compatible = "nordic,nrf93m1-wifi";
+	};
+};

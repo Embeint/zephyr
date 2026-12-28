@@ -20,3 +20,10 @@ tests:
       - CONFIG_MODEM_DEDICATED_WORKQUEUE=y
       - CONFIG_MODEM_DEDICATED_WORKQUEUE_STACK_SIZE=4096
       - CONFIG_MODEM_CELLULAR_RF_MAX_RETRIES=1
+  drivers.modem.cellular.core.wifi:
+    # The Wi-Fi scanning feature device of the nRF93M1, on the test modem
+    extra_dtc_overlay_files:
+      - app.overlay
+      - wifi.overlay
+    extra_configs:
+      - CONFIG_WIFI=y

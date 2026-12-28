@@ -1,0 +1,19 @@
+# Copyright (c) 2026 Embeint Inc
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Wi-Fi scanning of a Nordic nRF93M1 modem driven by
+  CONFIG_MODEM_CELLULAR_SPLIT.
+
+  A child node of the modem defines a Wi-Fi network interface that only
+  scans, with the AT%WIFISCAN command. The interface is down until the
+  application brings it up, and powers the modem up while it is up.
+  Scanning does not need the modem's cellular radio switched on.
+
+    &modem {
+        wifi {
+            compatible = "nordic,nrf93m1-wifi";
+        };
+    };
+
+compatible: "nordic,nrf93m1-wifi"
