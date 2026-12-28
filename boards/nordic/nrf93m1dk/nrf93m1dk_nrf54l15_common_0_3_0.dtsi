@@ -56,5 +56,14 @@
 		mdm-reset-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
 		mdm-dtr-gpios = <&gpio2 7 GPIO_ACTIVE_LOW>;
 		mdm-ring-gpios = <&gpio1 10 GPIO_ACTIVE_LOW>;
+
+		/* Used with CONFIG_MODEM_CELLULAR_SPLIT */
+		modem_ppp: ppp {
+			compatible = "zephyr,cellular-modem-ppp";
+		};
+
+		modem_wifi: wifi {
+			compatible = "nordic,nrf93m1-wifi";
+		};
 	};
 };

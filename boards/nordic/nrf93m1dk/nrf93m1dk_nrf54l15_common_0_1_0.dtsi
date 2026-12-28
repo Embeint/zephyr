@@ -32,5 +32,14 @@
 		compatible = "nordic,nrf93m1";
 		mdm-power-gpios = <&gpio1 13 GPIO_ACTIVE_HIGH>;
 		mdm-reset-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
+
+		/* Used with CONFIG_MODEM_CELLULAR_SPLIT */
+		modem_ppp: ppp {
+			compatible = "zephyr,cellular-modem-ppp";
+		};
+
+		modem_wifi: wifi {
+			compatible = "nordic,nrf93m1-wifi";
+		};
 	};
 };

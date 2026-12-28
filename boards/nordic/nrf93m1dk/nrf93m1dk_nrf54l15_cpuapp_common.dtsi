@@ -17,6 +17,7 @@
 		zephyr,flash = &cpuapp_rram;
 		zephyr,ieee802154 = &ieee802154;
 		zephyr,boot-mode = &boot_mode0;
+		zephyr,wifi = &modem_wifi;
 	};
 
 	aliases {
