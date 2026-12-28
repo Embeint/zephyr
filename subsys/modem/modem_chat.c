@@ -467,6 +467,7 @@ static void modem_chat_parse_reset(struct modem_chat *chat)
 	chat->delimiter_match_len = 0;
 	chat->argc = 0;
 	chat->parse_match = NULL;
+	chat->parse_set = NULL;
 
 #if defined(CONFIG_MODEM_CHAT_LOG_RAW_RX)
 	chat->raw_log_separators_len = 0;
@@ -512,31 +513,74 @@ static bool modem_chat_match_matches_received(struct modem_chat *chat,
 	return true;
 }
 
-static bool modem_chat_parse_find_match(struct modem_chat *chat)
+/* Match of @p matches complete with the data received, or NULL */
+static const struct modem_chat_match *
+modem_chat_find_complete(struct modem_chat *chat, const struct modem_chat_match *matches,
+			 uint16_t matches_size)
 {
-	/* Find in all matches types */
+	for (uint16_t i = 0; i < matches_size; i++) {
+		/* Validate match size matches received data length */
+		if (matches[i].match_size != chat->receive_buf_len) {
+			continue;
+		}
+
+		if (modem_chat_match_matches_received(chat, &matches[i])) {
+			return &matches[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* Catch all match of @p matches, or NULL */
+static const struct modem_chat_match *
+modem_chat_find_catch_all(const struct modem_chat_match *matches, uint16_t matches_size)
+{
+	for (uint16_t i = 0; i < matches_size; i++) {
+		if (matches[i].match_size == 0) {
+			return &matches[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* Search the arrays of the chat instance and script, then the added sets */
+static bool modem_chat_parse_find(struct modem_chat *chat, bool catch_all)
+{
+	const struct modem_chat_match_set *set;
+	const struct modem_chat_match *match;
+
 	for (uint16_t i = 0; i < ARRAY_SIZE(chat->matches); i++) {
-		/* Find in all matches of matches type */
-		for (uint16_t u = 0; u < chat->matches_size[i]; u++) {
-			/* Validate match size matches received data length */
-			if (chat->matches[i][u].match_size != chat->receive_buf_len) {
-				continue;
-			}
-
-			/* Validate match */
-			if (modem_chat_match_matches_received(chat, &chat->matches[i][u]) ==
-			    false) {
-				continue;
-			}
-
-			/* Complete match found */
-			chat->parse_match = &chat->matches[i][u];
+		match = catch_all
+				? modem_chat_find_catch_all(chat->matches[i], chat->matches_size[i])
+				: modem_chat_find_complete(chat, chat->matches[i],
+							   chat->matches_size[i]);
+		if (match != NULL) {
+			chat->parse_match = match;
 			chat->parse_match_type = i;
+			chat->parse_set = NULL;
+			return true;
+		}
+	}
+
+	SYS_SLIST_FOR_EACH_CONTAINER(&chat->unsol_sets, set, node) {
+		match = catch_all ? modem_chat_find_catch_all(set->matches, set->matches_size)
+				  : modem_chat_find_complete(chat, set->matches, set->matches_size);
+		if (match != NULL) {
+			chat->parse_match = match;
+			chat->parse_match_type = MODEM_CHAT_MATCHES_INDEX_UNSOL;
+			chat->parse_set = set;
 			return true;
 		}
 	}
 
 	return false;
+}
+
+static bool modem_chat_parse_find_match(struct modem_chat *chat)
+{
+	return modem_chat_parse_find(chat, false);
 }
 
 static bool modem_chat_parse_is_separator(struct modem_chat *chat)
@@ -578,9 +622,15 @@ static bool modem_chat_parse_end_del_complete(struct modem_chat *chat)
 
 static void modem_chat_on_command_received_unsol(struct modem_chat *chat)
 {
+	void *user_data = chat->user_data;
+
+	if ((chat->parse_set != NULL) && (chat->parse_set->user_data != NULL)) {
+		user_data = chat->parse_set->user_data;
+	}
+
 	/* Callback */
 	if (chat->parse_match->callback != NULL) {
-		chat->parse_match->callback(chat, (char **)chat->argv, chat->argc, chat->user_data);
+		chat->parse_match->callback(chat, (char **)chat->argv, chat->argc, user_data);
 	}
 }
 
@@ -615,20 +665,7 @@ static void modem_chat_on_command_received_resp(struct modem_chat *chat)
 
 static bool modem_chat_parse_find_catch_all_match(struct modem_chat *chat)
 {
-	/* Find in all matches types */
-	for (uint16_t i = 0; i < ARRAY_SIZE(chat->matches); i++) {
-		/* Find in all matches of matches type */
-		for (uint16_t u = 0; u < chat->matches_size[i]; u++) {
-			/* Validate match config is matching previous bytes */
-			if (chat->matches[i][u].match_size == 0) {
-				chat->parse_match = &chat->matches[i][u];
-				chat->parse_match_type = i;
-				return true;
-			}
-		}
-	}
-
-	return false;
+	return modem_chat_parse_find(chat, true);
 }
 
 static void modem_chat_on_command_received(struct modem_chat *chat)
@@ -920,6 +957,7 @@ int modem_chat_init(struct modem_chat *chat, const struct modem_chat_config *con
 	chat->filter_size = config->filter_size;
 	chat->matches[MODEM_CHAT_MATCHES_INDEX_UNSOL] = config->unsol_matches;
 	chat->matches_size[MODEM_CHAT_MATCHES_INDEX_UNSOL] = config->unsol_matches_size;
+	sys_slist_init(&chat->unsol_sets);
 	atomic_set(&chat->script_state, 0);
 	k_work_init(&chat->receive_work, modem_chat_process_handler);
 	k_work_init(&chat->script_run_work, modem_chat_script_run_handler);
@@ -1055,12 +1093,51 @@ void modem_chat_release(struct modem_chat *chat)
 	chat->script_send_state = MODEM_CHAT_SCRIPT_SEND_STATE_IDLE;
 	chat->script_send_pos = 0;
 	chat->parse_match = NULL;
+	chat->parse_set = NULL;
 	chat->parse_match_len = 0;
 	chat->parse_arg_len = 0;
 	chat->matches[MODEM_CHAT_MATCHES_INDEX_ABORT] = NULL;
 	chat->matches_size[MODEM_CHAT_MATCHES_INDEX_ABORT] = 0;
 	chat->matches[MODEM_CHAT_MATCHES_INDEX_RESPONSE] = NULL;
 	chat->matches_size[MODEM_CHAT_MATCHES_INDEX_RESPONSE] = 0;
+}
+
+/* Received data is only processed on the modem workqueue, and not while released */
+static inline bool modem_chat_sets_editable(struct modem_chat *chat)
+{
+	return (chat->pipe == NULL) || (k_current_get() == modem_work_queue_thread_get());
+}
+
+int modem_chat_add_unsol_matches(struct modem_chat *chat, struct modem_chat_match_set *set)
+{
+	__ASSERT_NO_MSG(set != NULL);
+	__ASSERT_NO_MSG(!((set->matches == NULL) && (set->matches_size > 0)));
+	__ASSERT(modem_chat_sets_editable(chat), "not on the modem workqueue");
+
+	if (sys_slist_find(&chat->unsol_sets, &set->node, NULL)) {
+		return -EALREADY;
+	}
+
+	sys_slist_append(&chat->unsol_sets, &set->node);
+	return 0;
+}
+
+int modem_chat_remove_unsol_matches(struct modem_chat *chat, struct modem_chat_match_set *set)
+{
+	__ASSERT_NO_MSG(set != NULL);
+	__ASSERT(modem_chat_sets_editable(chat), "not on the modem workqueue");
+
+	if (!sys_slist_find_and_remove(&chat->unsol_sets, &set->node)) {
+		return -ENOENT;
+	}
+
+	/* Discard the rest of a line matched by the set, as its separators are replaced */
+	if (chat->parse_set == set) {
+		chat->parse_match = &modem_chat_any_match;
+		chat->parse_set = NULL;
+	}
+
+	return 0;
 }
 
 void modem_chat_match_init(struct modem_chat_match *chat_match)

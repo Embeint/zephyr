@@ -14,6 +14,7 @@
 
 #include <zephyr/modem/chat.h>
 #include <modem_backend_mock.h>
+#include <modem_workqueue.h>
 
 /*************************************************************************************************/
 /*                                         Instances                                             */
@@ -363,6 +364,74 @@ static const struct modem_chat_script script_user_data_override = {
 };
 
 /*************************************************************************************************/
+/*                                     Unsolicited match sets                                    */
+/*************************************************************************************************/
+static uint32_t set_user_data = 0x5e7;
+static void *set_match_user_data;
+static atomic_t set_matched;
+
+static void on_set_match(struct modem_chat *chat, char **argv, uint16_t argc, void *user_data)
+{
+	set_match_user_data = user_data;
+	atomic_inc(&set_matched);
+	clone_args(argv, argc);
+}
+
+MODEM_CHAT_MATCHES_DEFINE(set_matches, MODEM_CHAT_MATCH("+SET: ", ",", on_set_match));
+MODEM_CHAT_MATCHES_DEFINE(other_set_matches, MODEM_CHAT_MATCH("+OTHER", "", on_set_match),
+			  MODEM_CHAT_MATCH("+SET: ", ",", on_rdy));
+/* Longer than the configured "RDY" match, which therefore takes the line */
+MODEM_CHAT_MATCHES_DEFINE(rdy_set_matches, MODEM_CHAT_MATCH("RDY2", "", on_set_match));
+
+static struct modem_chat_match_set set = {
+	.matches = set_matches,
+	.matches_size = ARRAY_SIZE(set_matches),
+	.user_data = &set_user_data,
+};
+static struct modem_chat_match_set other_set = {
+	.matches = other_set_matches,
+	.matches_size = ARRAY_SIZE(other_set_matches),
+};
+static struct modem_chat_match_set rdy_set = {
+	.matches = rdy_set_matches,
+	.matches_size = ARRAY_SIZE(rdy_set_matches),
+};
+
+struct set_edit {
+	struct k_work work;
+	struct modem_chat_match_set *set;
+	bool add;
+	int ret;
+};
+
+static void set_edit_handler(struct k_work *work)
+{
+	struct set_edit *edit = CONTAINER_OF(work, struct set_edit, work);
+
+	edit->ret = edit->add ? modem_chat_add_unsol_matches(&cmd, edit->set)
+			      : modem_chat_remove_unsol_matches(&cmd, edit->set);
+}
+
+/* Add or remove @p set on the modem workqueue, as the chat is attached */
+static int set_edit(struct modem_chat_match_set *set, bool add)
+{
+	struct set_edit edit = {.set = set, .add = add};
+	struct k_work_sync sync;
+
+	k_work_init(&edit.work, set_edit_handler);
+	zassert_true(modem_work_submit(&edit.work) >= 0);
+	/* Waits until the workqueue no longer uses the item on the stack */
+	(void)k_work_flush(&edit.work, &sync);
+	return edit.ret;
+}
+
+static void put_line(const char *line)
+{
+	modem_backend_mock_put(&mock, line, strlen(line));
+	k_msleep(100);
+}
+
+/*************************************************************************************************/
 /*                                         Test setup                                            */
 /*************************************************************************************************/
 static void *test_modem_chat_setup(void)
@@ -409,6 +478,8 @@ static void test_modem_chat_before(void *f)
 	script_result_user_data = NULL;
 	match_user_data = NULL;
 	rdy_user_data = NULL;
+	set_match_user_data = NULL;
+	atomic_set(&set_matched, 0);
 	restart_script_result = MODEM_CHAT_SCRIPT_RESULT_TIMEOUT;
 	restart_script_run_ret = -EALREADY;
 
@@ -420,6 +491,10 @@ static void test_modem_chat_after(void *f)
 {
 	/* Abort script */
 	modem_chat_script_abort(&cmd);
+
+	(void)set_edit(&set, false);
+	(void)set_edit(&other_set, false);
+	(void)set_edit(&rdy_set, false);
 
 	k_msleep(100);
 }
@@ -1211,6 +1286,72 @@ ZTEST(modem_chat, test_script_user_data_run_check)
 #else
 	ztest_test_skip();
 #endif
+}
+
+ZTEST(modem_chat, test_unsol_set_user_data)
+{
+	/* Sets can be added from any thread while the chat is released */
+	modem_chat_release(&cmd);
+	zassert_ok(modem_chat_add_unsol_matches(&cmd, &set));
+	zassert_ok(modem_chat_add_unsol_matches(&cmd, &other_set));
+	zassert_equal(-EALREADY, modem_chat_add_unsol_matches(&cmd, &set));
+	zassert_ok(modem_chat_attach(&cmd, mock_pipe));
+
+	put_line("+SET: 1,2\r\n");
+	zassert_equal(1, atomic_get(&set_matched));
+	zassert_equal_ptr(&set_user_data, set_match_user_data);
+	zassert_equal(3, argc_buffers);
+	zassert_str_equal("+SET: ", (char *)argv_buffers[0]);
+	zassert_str_equal("1", (char *)argv_buffers[1]);
+	zassert_str_equal("2", (char *)argv_buffers[2]);
+
+	/* Without user data of its own, a set's matches receive that of the chat */
+	put_line("+OTHER\r\n");
+	zassert_equal(2, atomic_get(&set_matched));
+	zassert_equal_ptr(&cmd_user_data, set_match_user_data);
+
+	/* The unsolicited matches of the configuration are kept */
+	put_line("RDY\r\n");
+	zassert_true(atomic_test_bit(&callback_called, MODEM_CHAT_UTEST_ON_RDY_CALLED_BIT));
+	zassert_equal_ptr(&cmd_user_data, rdy_user_data);
+
+	zassert_ok(set_edit(&set, false));
+	zassert_equal(-ENOENT, set_edit(&set, false));
+	put_line("+SET: 3\r\n");
+	zassert_equal(2, atomic_get(&set_matched));
+}
+
+/* Configured matches are searched first, then the sets in the order added */
+ZTEST(modem_chat, test_unsol_set_order)
+{
+	zassert_ok(set_edit(&set, true));
+	zassert_ok(set_edit(&other_set, true));
+	zassert_ok(set_edit(&rdy_set, true));
+
+	/* Both sets match, the one added first takes the line */
+	put_line("+SET: 1\r\n");
+	zassert_equal(1, atomic_get(&set_matched));
+	zassert_false(atomic_test_bit(&callback_called, MODEM_CHAT_UTEST_ON_RDY_CALLED_BIT));
+
+	/* A shorter match takes the line before a set's longer one is compared */
+	put_line("RDY2\r\n");
+	zassert_equal(1, atomic_get(&set_matched));
+	zassert_true(atomic_test_bit(&callback_called, MODEM_CHAT_UTEST_ON_RDY_CALLED_BIT));
+}
+
+/* Removing the set of a line being received drops the rest of the line */
+ZTEST(modem_chat, test_unsol_set_removed_mid_line)
+{
+	zassert_ok(set_edit(&set, true));
+
+	put_line("+SET: 1,");
+	zassert_ok(set_edit(&set, false));
+	put_line("2\r\n");
+	zassert_equal(0, atomic_get(&set_matched));
+
+	/* The parser recovers for the next line */
+	put_line("RDY\r\n");
+	zassert_true(atomic_test_bit(&callback_called, MODEM_CHAT_UTEST_ON_RDY_CALLED_BIT));
 }
 
 ZTEST_SUITE(modem_chat, NULL, test_modem_chat_setup, test_modem_chat_before, test_modem_chat_after,

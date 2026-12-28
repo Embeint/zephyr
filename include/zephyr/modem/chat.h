@@ -8,6 +8,7 @@
 #include <zephyr/types.h>
 #include <zephyr/device.h>
 #include <zephyr/sys/ring_buffer.h>
+#include <zephyr/sys/slist.h>
 
 #include <zephyr/modem/pipe.h>
 #include <zephyr/modem/stats.h>
@@ -23,7 +24,7 @@ extern "C" {
  * @brief Modem Chat
  * @defgroup modem_chat Modem Chat
  * @since 3.5
- * @version 1.1.0
+ * @version 1.2.0
  * @ingroup modem
  * @{
  */
@@ -49,7 +50,8 @@ typedef bool (*modem_chat_run_check)(void *user_data);
  * @param argv Pointer to array of parsed arguments
  * @param argc Number of parsed arguments, arg 0 holds the exact match
  * @param user_data User data of the running script if set and the match belongs to the
- *                  script, otherwise the user data set during modem_chat_init()
+ *                  script, user data of the match set if set and the match belongs to
+ *                  one, otherwise the user data set during modem_chat_init()
  */
 typedef void (*modem_chat_match_callback)(struct modem_chat *chat, char **argv, uint16_t argc,
 					  void *user_data);
@@ -120,6 +122,27 @@ extern const struct modem_chat_match modem_chat_any_match;
 
 /* Helper struct to match nothing. */
 extern const struct modem_chat_match modem_chat_empty_matches[0];
+
+/**
+ * @brief Set of unsolicited matches added to a chat instance
+ *
+ * Added with modem_chat_add_unsol_matches(), letting a module receive unsolicited
+ * responses on a chat instance owned by another, with user data of its own.
+ */
+struct modem_chat_match_set {
+	/** @cond INTERNAL_HIDDEN */
+	sys_snode_t node;
+	/** @endcond */
+	/** Array of unsolicited matches */
+	const struct modem_chat_match *matches;
+	/** Elements in array of unsolicited matches */
+	uint16_t matches_size;
+	/**
+	 * User data passed to the callbacks of the matches, in place of the user data of the
+	 * chat instance. The chat instance user data is used if NULL.
+	 */
+	void *user_data;
+};
 
 /**
  * @brief Modem chat script chat
@@ -305,8 +328,8 @@ struct modem_chat_script {
 	/**
 	 * User data passed to the run checks, response and abort match callbacks and the
 	 * completion callback of the script, in place of the user data of the chat instance.
-	 * The chat instance user data is used if NULL. Unsolicited match callbacks always
-	 * receive the chat instance user data.
+	 * The chat instance user data is used if NULL. Unsolicited match callbacks are not
+	 * part of the script and do not receive it.
 	 */
 	void *user_data;
 };
@@ -398,8 +421,13 @@ struct modem_chat {
 	struct k_work script_send_work;
 	struct k_work_delayable script_send_timeout_work;
 
+	/* Unsolicited match sets added after init */
+	sys_slist_t unsol_sets;
+
 	/* Match parsing */
 	const struct modem_chat_match *parse_match;
+	/* Set parse_match belongs to, NULL for the arrays of the chat instance and script */
+	const struct modem_chat_match_set *parse_set;
 	uint16_t parse_match_len;
 	uint16_t parse_arg_len;
 	uint16_t parse_match_type;
@@ -530,8 +558,42 @@ void modem_chat_script_abort(struct modem_chat *chat);
 /**
  * @brief Release pipe from chat instance
  * @param chat Chat instance
+ * @note Match sets added with modem_chat_add_unsol_matches() are kept.
  */
 void modem_chat_release(struct modem_chat *chat);
+
+/**
+ * @brief Add a set of unsolicited matches to a chat instance
+ *
+ * The matches of the set are searched after the unsolicited matches of the chat
+ * configuration and of the sets added before it. As matches are searched while a line is
+ * received, a match of any array that is shorter than one of the set and matches the
+ * start of the line takes the line first, and a catch-all match only takes lines no other
+ * match does.
+ *
+ * Must be called from the modem workqueue, or while the chat instance is released.
+ * Sets added before modem_chat_init() are forgotten.
+ *
+ * @param chat Chat instance
+ * @param set Set of matches, which must stay valid until removed
+ * @retval 0 Set added
+ * @retval -EALREADY Set already added
+ */
+int modem_chat_add_unsol_matches(struct modem_chat *chat, struct modem_chat_match_set *set);
+
+/**
+ * @brief Remove a set of unsolicited matches from a chat instance
+ *
+ * A line being received that matched the set is dropped.
+ *
+ * Must be called from the modem workqueue, or while the chat instance is released.
+ *
+ * @param chat Chat instance
+ * @param set Set added with modem_chat_add_unsol_matches()
+ * @retval 0 Set removed
+ * @retval -ENOENT Set not added
+ */
+int modem_chat_remove_unsol_matches(struct modem_chat *chat, struct modem_chat_match_set *set);
 
 /**
  * @brief Initialize modem chat match
