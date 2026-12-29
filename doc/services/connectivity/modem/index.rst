@@ -119,6 +119,10 @@ cellular data connection. It exposes a standard Zephyr network
 interface so that applications can use the :ref:`BSD sockets API <bsd_sockets_interface>`
 without any modem-specific code.
 
+This section describes the default implementation,
+:kconfig:option:`CONFIG_MODEM_CELLULAR_LEGACY`. The experimental State Machine Framework based
+implementation is described in :ref:`cellular-modem-split`.
+
 Architecture overview
 =====================
 
@@ -387,6 +391,246 @@ advances the connect sequence, so any callback set on the script is ignored.
    MODEM_CHAT_SCRIPT_NO_ABORT_DEFINE(board_init, board_init_cmds, NULL, 10);
 
    MODEM_CELLULAR_BOARD_INIT_DEFINE(DT_NODELABEL(modem), &board_init);
+
+.. _cellular-modem-split:
+
+State Machine Framework based cellular modem
+********************************************
+
+:kconfig:option:`CONFIG_MODEM_CELLULAR_SPLIT` selects an experimental implementation of the
+generic cellular modem driver, built on the :ref:`State Machine Framework <smf>` and device
+runtime power management, which it requires. It splits the driver into separate devices:
+
+* The **core**, :zephyr_file:`drivers/modem/modem_cellular_core.c`, is the modem's own device.
+  It powers the modem up, brings up CMUX and the AT command channel, switches the cellular radio
+  to the level requested, and powers the modem down again. It runs nothing else on its own.
+* **Feature devices** are defined from devicetree child nodes of the modem and implement the
+  modem's other functions on top of the core: the PPP data call, and vendor functions such as
+  GNSS or Wi-Fi scanning. A modem without a child node for a function does not build it.
+
+Modems use the same devicetree compatibles and vendor drivers with either implementation.
+
+Devicetree
+==========
+
+.. code-block:: devicetree
+
+   &uart30 {
+       modem: modem {
+           compatible = "nordic,nrf93m1";
+           zephyr,pm-device-runtime-auto;
+           status = "okay";
+
+           ppp {
+               compatible = "zephyr,cellular-modem-ppp";
+           };
+
+           wifi {
+               compatible = "nordic,nrf93m1-wifi";
+           };
+       };
+   };
+
+A :dtcompatible:`zephyr,cellular-modem-ppp` child node defines the PPP device and its PPP
+network interface, and enables :kconfig:option:`CONFIG_MODEM_CELLULAR_PPP`. Without it the
+modem has no network interface and the PPP modules are not built.
+
+Power management
+================
+
+The core is powered by runtime PM references. Taking one with :c:func:`pm_device_runtime_get`
+powers the modem up, and releasing the last one powers it down: the core switches the cellular
+radio off, so that the modem detaches from the network, disconnects CMUX, runs the shutdown
+script and powers the modem off. Once the modem has booted, the core reports
+:c:enumerator:`CELLULAR_EVENT_MODEM_READY`.
+
+Feature devices hold references on the core while they are in use. Bringing the PPP network
+interface up with :c:func:`net_if_up` powers the modem up and dials the data call, and taking
+it down with :c:func:`net_if_down` hangs up and lets the modem power down again, unless
+something else still holds a reference.
+
+When the core cannot bring the modem up within
+:kconfig:option:`CONFIG_MODEM_CELLULAR_MAX_RECOVERIES` attempts, it powers the modem down and
+reports :c:enumerator:`CELLULAR_EVENT_MODEM_FAILED`. Every reference must then be released
+before a new one restarts the modem.
+
+RF levels
+=========
+
+The core switches the cellular radio between the levels of :c:enum:`cellular_rf_level`, which
+follow the ``AT+CFUN`` functionality levels of 3GPP TS 27.007. Each level can do what the levels
+below it do:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Level
+     - Use
+     - 3GPP TS 27.007
+   * - :c:enumerator:`CELLULAR_RF_LEVEL_OFF`
+     - Cellular radio off, SIM powered
+     - ``AT+CFUN=4``
+   * - :c:enumerator:`CELLULAR_RF_LEVEL_RX_ONLY`
+     - Receiver only, for scans, without transmitting or attaching
+     - ``AT+CFUN=2``
+   * - :c:enumerator:`CELLULAR_RF_LEVEL_FULL`
+     - Full functionality, registration and data
+     - ``AT+CFUN=1``
+
+The levels cover only the cellular radio. Other functions of the modem, such as GNSS, are left
+to feature devices, see :ref:`cellular-modem-split-feature-devices`.
+
+Requests for a level are counted, and the core switches to the highest level with a request
+held. Each request also holds a runtime PM reference on the core:
+
+* :c:func:`modem_cellular_rf_request` and :c:func:`modem_cellular_rf_release` request
+  :c:enumerator:`CELLULAR_RF_LEVEL_RX_ONLY` or :c:enumerator:`CELLULAR_RF_LEVEL_FULL`, without a
+  data context.
+* :c:func:`modem_cellular_data_request` and :c:func:`modem_cellular_data_release` request the
+  data context, which also counts as a request for :c:enumerator:`CELLULAR_RF_LEVEL_FULL`. The
+  core configures the data context with the APN with the radio off before switching to
+  :c:enumerator:`CELLULAR_RF_LEVEL_FULL`. The APN, from
+  :kconfig:option:`CONFIG_MODEM_CELLULAR_APN` or :c:func:`cellular_set_apn`, cannot change while
+  a data request is held.
+
+Holding a request does not mean the level is reached. The core reports each level it switches to
+with :c:enumerator:`CELLULAR_EVENT_RF_LEVEL_CHANGED`, and :c:func:`modem_cellular_rf_level`
+reads it. A switch that fails is retried every :kconfig:option:`CONFIG_MODEM_CELLULAR_RF_RETRY_MS`.
+After :kconfig:option:`CONFIG_MODEM_CELLULAR_RF_MAX_RETRIES` retries of a switch up, or a failure
+to configure the APN, the core reports :c:enumerator:`CELLULAR_EVENT_RF_FAILED` and falls back to
+the highest level requested below the one that failed. It tries that level again on a new
+request for it, or when the modem next restarts.
+
+Requests are acted on once the modem is ready, and are kept when recovery restarts the modem.
+Cellular event callbacks run on the modem workqueue, so requests and synchronous runtime PM
+calls must be made from another thread.
+
+PPP data call
+=============
+
+The PPP device holds a data request on the core while its network interface is up. Once the
+modem is attached to the packet domain it dials the call with the vendor's dial script on the
+PPP channel, CMUX DLCI 2. When the call ends, the device marks the interface dormant and dials
+again. Failures it cannot recover from are raised as
+:ref:`connectivity events <conn_mgr_docs>` on the interface:
+
+* ``NET_EVENT_CONN_IF_NO_CONFIGURATION`` when no APN is available.
+* ``NET_EVENT_CONN_IF_FATAL_ERROR`` when the core reports
+  :c:enumerator:`CELLULAR_EVENT_MODEM_FAILED`, or
+  :c:enumerator:`CELLULAR_EVENT_RF_FAILED` for :c:enumerator:`CELLULAR_RF_LEVEL_FULL`.
+
+Taking the interface down and up again starts over.
+
+.. _cellular-modem-split-feature-devices:
+
+Feature devices
+===============
+
+A feature device reaches the core only through
+:zephyr_file:`include/zephyr/drivers/modem/modem_cellular_feature.h`:
+
+* It takes runtime PM references and RF level requests on the core, which
+  :c:macro:`MODEM_CELLULAR_FEATURE_CORE` returns from its devicetree node.
+* It follows the core's events with a listener added with
+  :c:func:`modem_cellular_add_listener`, which also receives
+  :c:macro:`MODEM_CELLULAR_LISTENER_EVENT_ATTACH_CHANGED`.
+* It parses the unsolicited responses of its function on the AT command channel with a set of
+  matches added with :c:func:`modem_cellular_add_unsol_matches`.
+* It runs the commands of its function as chat scripts submitted with
+  :c:func:`modem_cellular_submit`. Requests run one at a time on the AT command channel while
+  the modem is ready, after the core's own scripts, and are cancelled when the modem stops being
+  ready.
+
+The nRF93M1 Wi-Fi driver, :zephyr_file:`drivers/wifi/nrf93m1/nrf93m1_wifi.c`, is a small
+example: its network interface holds a reference on the core while it is up, and each scan
+runs ``AT%WIFISCAN`` as a request, without any RF level requested.
+
+A GNSS feature device follows the same pattern for a modem with an integrated GNSS receiver. It
+switches GNSS on and off with the modem's own commands, such as ``AT+QGPS`` or ``AT+CGNSPWR``,
+submitted as requests, rather than through the RF levels, which leave GNSS as it is. As a restart
+of the modem loses that state, it sends its commands again after
+:c:enumerator:`CELLULAR_EVENT_MODEM_READY`, and it switches GNSS off before releasing its runtime
+PM reference on the core. Where GNSS and the cellular radio share an RF path, the modem
+schedules them itself, and any priority between them is a modem setting the GNSS device makes.
+
+Vendor scripts
+==============
+
+The core runs the scripts of :c:struct:`modem_cellular_config_scripts` at fixed steps, all on the
+AT command channel, CMUX DLCI 1, except for the init script, which runs on the UART, and the dial
+script, which the PPP device runs. Every script must report to
+:c:func:`modem_cellular_chat_callback_handler`.
+
+* ``init`` (or the instance ``multi_init`` scripts) is required. It must leave the cellular
+  radio off with the SIM powered, for example with ``AT+CFUN=4``, and end by switching the modem
+  to CMUX.
+* ``dial`` is required with a PPP node.
+* ``periodic`` is required. It runs every
+  :kconfig:option:`CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS` once the modem is ready, and is the
+  only check that the AT command channel still answers.
+* ``rf_level`` holds a script for each level, which puts the cellular radio at exactly that
+  level from any other. The scripts for :c:enumerator:`CELLULAR_RF_LEVEL_OFF` and
+  :c:enumerator:`CELLULAR_RF_LEVEL_FULL` are required. Without a script for
+  :c:enumerator:`CELLULAR_RF_LEVEL_RX_ONLY`, :c:enumerator:`CELLULAR_RF_LEVEL_FULL` is used in its
+  place. :c:macro:`MODEM_CELLULAR_COMMON_RF_LEVEL_CHAT_SCRIPTS` and
+  :c:macro:`MODEM_CELLULAR_COMMON_RF_LEVEL_SCRIPTS` define the 3GPP ``AT+CFUN=4`` and
+  ``AT+CFUN=1`` scripts.
+* ``sim_ready`` is optional, and runs once the SIM is ready, before the radio is first switched
+  on, for example to read the IMSI.
+* ``dlci_setup`` and ``shutdown`` are optional, as with the legacy driver. The ``network``
+  script is not used.
+
+The core enables ``+CMEE``, ``+CEREG`` and ``+CGEV`` reports itself, so the scripts need not.
+Commands that only make sense at some levels can be made conditional on them with
+:c:macro:`MODEM_CHAT_SCRIPT_CMD_RESP_COND` and the run checks
+:c:func:`modem_cellular_run_check_rf_full`, :c:func:`modem_cellular_run_check_rf_not_full`,
+:c:func:`modem_cellular_run_check_rf_rx` and :c:func:`modem_cellular_run_check_rf_off`, which
+needs :kconfig:option:`CONFIG_MODEM_CHAT_COMMANDS_CONDITIONAL`. For example, the nRF93M1 periodic
+script only queries the serving cell while registering:
+
+.. code-block:: c
+
+   MODEM_CELLULAR_COMMON_RF_LEVEL_CHAT_SCRIPTS(10);
+
+   MODEM_CHAT_SCRIPT_CMDS_DEFINE(periodic_chat_script_cmds,
+       MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT", ok_match, modem_cellular_run_check_rf_not_full),
+       MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT%BCINFO=0,4,0,1", ok_match,
+                                       modem_cellular_run_check_rf_full));
+
+   MODEM_CHAT_SCRIPT_DEFINE(periodic_chat_script, periodic_chat_script_cmds,
+       abort_matches, modem_cellular_chat_callback_handler, 4);
+
+   static const struct modem_cellular_vendor_config_common my_modem_vendor = {
+       .scripts = {
+           .init = &init_chat_script,
+           .dial = &dial_chat_script,
+           .periodic = &periodic_chat_script,
+           MODEM_CELLULAR_COMMON_RF_LEVEL_SCRIPTS,
+       },
+       /* Remaining members as with the legacy driver */
+   };
+
+The ``zephyr,cellular-modem-ppp`` child node replaces :c:macro:`MODEM_CELLULAR_PPP_DEFINE`,
+which defines nothing with this implementation, so a vendor driver can support both
+implementations with the same instance macro.
+
+Configuration
+=============
+
+Besides the options shared with the legacy driver:
+
+* :kconfig:option:`CONFIG_MODEM_CELLULAR_SIM_TIMEOUT_MS` bounds the wait for the SIM after boot.
+* :kconfig:option:`CONFIG_MODEM_CELLULAR_RF_RETRY_MS` and
+  :kconfig:option:`CONFIG_MODEM_CELLULAR_RF_MAX_RETRIES` control the retries of RF level
+  switches.
+* :kconfig:option:`CONFIG_MODEM_CELLULAR_STATS` counts failures, recoveries, deregistrations and
+  outages, read with :c:func:`cellular_get_stats`.
+* :kconfig:option:`CONFIG_MODEM_CELLULAR_SHELL` provides the ``cellular`` shell command.
+
+The :zephyr:code-sample:`cellular_control` sample shows the core controlled directly, and the
+PPP network interface bringing the modem up on its own.
+
+.. doxygengroup:: modem_cellular_feature
 
 .. _cmux-power-saving:
 
