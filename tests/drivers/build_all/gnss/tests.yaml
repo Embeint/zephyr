@@ -8,3 +8,10 @@ tests:
   drivers.gnss.default:
     extra_configs:
       - CONFIG_PM_DEVICE=y
+  drivers.gnss.telit_le910cx:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+      - CONFIG_MODEM=y
+      - CONFIG_MODEM_CELLULAR=y
+      - CONFIG_MODEM_CELLULAR_SPLIT=y

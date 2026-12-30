@@ -1,0 +1,21 @@
+/*
+ * Copyright (c) 2026 Embeint Inc
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&modem_no_periodic {
+	modem_no_periodic_gnss: gnss {
+		compatible = "telit,le910cx-gnss";
+		zephyr,pm-device-runtime-auto;
+	};
+};
+
+/* Powers the modem while resumed */
+&modem_runtime {
+	modem_runtime_gnss: gnss-runtime {
+		compatible = "telit,le910cx-gnss";
+		active-antenna;
+		zephyr,pm-device-runtime-auto;
+	};
+};

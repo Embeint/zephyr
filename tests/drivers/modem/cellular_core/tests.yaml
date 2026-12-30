@@ -27,3 +27,10 @@ tests:
       - wifi.overlay
     extra_configs:
       - CONFIG_WIFI=y
+  drivers.modem.cellular.core.gnss:
+    # The GNSS feature device of the Telit LE910Cx, on the test modem
+    extra_dtc_overlay_files:
+      - app.overlay
+      - gnss.overlay
+    extra_configs:
+      - CONFIG_GNSS=y

@@ -1,0 +1,30 @@
+# Copyright (c) 2025 Embeint Pty Ltd
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  GNSS receiver of a Telit LE910Cx modem driven by CONFIG_MODEM_CELLULAR_SPLIT.
+
+  A child node of the modem defines a GNSS device, which switches the
+  receiver on with AT$GPSP=1 and polls the location with AT$GPSACP on the
+  modem's AT command channel. The device holds the modem powered while it
+  is resumed. With zephyr,pm-device-runtime-auto it starts suspended, until
+  a runtime PM reference is taken on it.
+
+    &modem {
+        gnss {
+            compatible = "telit,le910cx-gnss";
+            zephyr,pm-device-runtime-auto;
+        };
+    };
+
+compatible: "telit,le910cx-gnss"
+
+include: base.yaml
+
+properties:
+  active-antenna:
+    type: boolean
+    description: |
+      Put the receiver in low gain mode for an active antenna, with an
+      external LNA, using AT$GPSELNA=1. Without it, the receiver is put in
+      high gain mode for a passive antenna.

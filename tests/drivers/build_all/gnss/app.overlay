@@ -39,6 +39,25 @@
 			gnss_f9p: f9p {
 				compatible = "u-blox,f9p";
 			};
+
+			/* For the GNSS receiver of the modem */
+			modem_le910c1tx: le910c1tx {
+				compatible = "telit,le910c1tx";
+				mdm-power-gpios = <&test_gpio 0 0>;
+				mdm-reset-gpios = <&test_gpio 1 0>;
+
+				gnss_le910cx: gnss {
+					compatible = "telit,le910cx-gnss";
+				};
+			};
+		};
+
+		test_gpio: gpio@1000 {
+			compatible = "vnd,gpio";
+			reg = <0x1000 0x1000>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			status = "okay";
 		};
 	};
 };

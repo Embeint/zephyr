@@ -552,6 +552,8 @@ of the modem loses that state, it sends its commands again after
 :c:enumerator:`CELLULAR_EVENT_MODEM_READY`, and it switches GNSS off before releasing its runtime
 PM reference on the core. Where GNSS and the cellular radio share an RF path, the modem
 schedules them itself, and any priority between them is a modem setting the GNSS device makes.
+The Telit LE910Cx GNSS driver, :zephyr_file:`drivers/gnss/gnss_telit_le910cx.c`, switches GNSS
+on and off with ``AT$GPSP`` and polls the location with ``AT$GPSACP`` at the fix rate.
 
 Vendor scripts
 ==============
