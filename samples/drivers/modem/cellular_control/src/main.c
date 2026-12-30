@@ -7,6 +7,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/cellular.h>
+#include <zephyr/drivers/gnss.h>
 #include <zephyr/drivers/modem/modem_cellular.h>
 #include <zephyr/net/conn_mgr_connectivity.h>
 #include <zephyr/net/dns_resolve.h>
@@ -18,6 +19,7 @@
 #include <zephyr/pm/device_runtime.h>
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/logging/log.h>
@@ -31,6 +33,7 @@ LOG_MODULE_REGISTER(cellular_control_sample, LOG_LEVEL_INF);
 #define EVENT_DNS_SERVER BIT(5)
 #define EVENT_DNS_DONE   BIT(6)
 #define EVENT_SCAN_DONE  BIT(7)
+#define EVENT_GNSS_FIX   BIT(8)
 
 #define READY_TIMEOUT_S      60
 #define SUSPEND_TIMEOUT_S    60
@@ -39,6 +42,14 @@ LOG_MODULE_REGISTER(cellular_control_sample, LOG_LEVEL_INF);
 #define DNS_QUERY_TIMEOUT_MS 10000
 /* Covers powering the modem up for the scan */
 #define WIFI_SCAN_TIMEOUT_S  60
+/* Searching for a fix is reported at this interval */
+#define GNSS_FIX_INTERVAL_MS 5000
+#define NDEG_PER_DEG         1000000000LL
+
+/* The modem's GNSS receiver, if the board has one */
+#if DT_NODE_HAS_STATUS_OKAY(DT_ALIAS(gnss)) && defined(CONFIG_GNSS)
+#define SAMPLE_GNSS DEVICE_DT_GET(DT_ALIAS(gnss))
+#endif
 
 static K_EVENT_DEFINE(modem_events);
 
@@ -224,6 +235,65 @@ static void scan_wifi(void)
 
 	(void)net_if_down(iface);
 }
+
+#ifdef SAMPLE_GNSS
+/* Runs on the modem workqueue, so only logs and wakes the main thread */
+static void gnss_data_handler(const struct device *dev, const struct gnss_data *data)
+{
+	ARG_UNUSED(dev);
+
+	if (data->info.fix_status == GNSS_FIX_STATUS_NO_FIX) {
+		LOG_INF("Searching for a GNSS fix");
+		return;
+	}
+
+	/* Nanodegrees and millimeters, the sign printed apart for values between -1 and 0 */
+	LOG_INF("GNSS fix: %s%lld.%09lld, %s%lld.%09lld, %s%d.%03d m, %u satellites",
+		data->nav_data.latitude < 0 ? "-" : "",
+		llabs(data->nav_data.latitude) / NDEG_PER_DEG,
+		llabs(data->nav_data.latitude) % NDEG_PER_DEG,
+		data->nav_data.longitude < 0 ? "-" : "",
+		llabs(data->nav_data.longitude) / NDEG_PER_DEG,
+		llabs(data->nav_data.longitude) % NDEG_PER_DEG,
+		data->nav_data.altitude < 0 ? "-" : "", abs(data->nav_data.altitude) / 1000,
+		abs(data->nav_data.altitude) % 1000, data->info.satellites_cnt);
+	k_event_post(&modem_events, EVENT_GNSS_FIX);
+}
+
+GNSS_DATA_CALLBACK_DEFINE(SAMPLE_GNSS, gnss_data_handler);
+
+/*
+ * Search for a GNSS fix with the modem's GNSS receiver. The GNSS device powers the modem up
+ * while it is resumed, and switches the receiver on and off with the modem's commands.
+ */
+static void search_gnss(void)
+{
+	int ret;
+
+	ret = gnss_set_fix_rate(SAMPLE_GNSS, GNSS_FIX_INTERVAL_MS);
+	if (ret != 0) {
+		LOG_WRN("Failed to set the GNSS fix rate (%d)", ret);
+	}
+
+	k_event_clear(&modem_events, EVENT_GNSS_FIX);
+	ret = pm_device_runtime_get(SAMPLE_GNSS);
+	if (ret != 0) {
+		LOG_ERR("Failed to resume the GNSS (%d)", ret);
+		return;
+	}
+
+	if (k_event_wait(&modem_events, EVENT_GNSS_FIX, false,
+			 K_SECONDS(CONFIG_SAMPLE_GNSS_TIMEOUT_S)) == 0U) {
+		LOG_WRN("No GNSS fix within %d s", CONFIG_SAMPLE_GNSS_TIMEOUT_S);
+	}
+
+	/* Switches the receiver off, then lets the modem power down */
+	ret = pm_device_runtime_put(SAMPLE_GNSS);
+	if (ret != 0) {
+		LOG_ERR("Failed to suspend the GNSS (%d)", ret);
+	}
+}
+#endif /* SAMPLE_GNSS */
 
 static void print_modem_info(const struct device *modem)
 {
@@ -518,6 +588,19 @@ int main(void)
 		/* Taking the interface down powers the modem down again */
 		wait_for_power_down(0U);
 	}
+
+#ifdef SAMPLE_GNSS
+	/* The GNSS device is suspended until a runtime PM reference is taken on it */
+	if (pm_device_runtime_is_enabled(SAMPLE_GNSS)) {
+		LOG_INF("Searching for a GNSS fix with the modem powered down");
+		k_event_clear(&modem_events, EVENT_SUSPENDED);
+		search_gnss();
+		/* Suspending the GNSS device powers the modem down again */
+		wait_for_power_down(0U);
+	} else {
+		LOG_WRN("GNSS without zephyr,pm-device-runtime-auto, keeping the modem powered");
+	}
+#endif
 
 	LOG_INF("Phase 2: bringing the network interface up");
 	run_network_phase(iface);

@@ -41,6 +41,14 @@ On a board with a ``zephyr,wifi`` chosen node, the sample scans for Wi-Fi access
 between the phases. The interface powers the modem up while it is up, without switching the
 cellular radio on, and the sample waits for the modem to power down again once it is down.
 
+On a board with a ``gnss`` devicetree alias, the sample then searches for a GNSS fix with the
+modem's GNSS receiver, a feature device of the modem. It resumes the GNSS device with
+:c:func:`pm_device_runtime_get`, which powers the modem up and switches the receiver on without
+switching the cellular radio on, and prints the location published while it waits for a fix, for
+up to :kconfig:option:`CONFIG_SAMPLE_GNSS_TIMEOUT_S` seconds. It then suspends the device with
+:c:func:`pm_device_runtime_put`, which switches the receiver off, and waits for the modem to power
+down again.
+
 The second phase only brings the PPP network interface up with :c:func:`net_if_up`. The driver
 then powers the modem up, switches LTE on with the APN set in the first phase and dials the
 data call by itself. Once PPP has negotiated an IPv4 address, the sample resolves
@@ -61,6 +69,26 @@ modem, which the sample's ``app.overlay`` adds to the node labelled ``modem``. T
 :zephyr:board:`nrf93m1dk` defines that node itself, along with a ``nordic,nrf93m1-wifi`` child
 node, which defines the Wi-Fi network interface the modem scans with, and is its ``zephyr,wifi``
 chosen node.
+
+The GNSS device is defined from a child node of the modem, such as a
+:dtcompatible:`telit,le910cx-gnss` node, referenced by the ``gnss`` alias. The node needs the
+``zephyr,pm-device-runtime-auto`` property, so that the GNSS device stays suspended, and the modem
+powered down, until the sample resumes it:
+
+.. code-block:: devicetree
+
+   / {
+       aliases {
+           gnss = &modem_gnss;
+       };
+   };
+
+   &modem {
+       modem_gnss: gnss {
+           compatible = "telit,le910cx-gnss";
+           zephyr,pm-device-runtime-auto;
+       };
+   };
 
 Building and Running
 ********************

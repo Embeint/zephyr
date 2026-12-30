@@ -22,6 +22,14 @@ config SAMPLE_CONNECTED_TIME_S
 	int "Time the data call is kept up, in seconds"
 	default 10
 
+config SAMPLE_GNSS_TIMEOUT_S
+	int "Time to wait for a GNSS fix, in seconds"
+	default 180
+	help
+	  Time allowed for the modem's GNSS receiver to get a fix, after the
+	  GNSS device is resumed. A first fix without assistance data can take
+	  minutes, and needs a view of the sky.
+
 # The DNS query is made from the main thread
 configdefault MAIN_STACK_SIZE
 	default 2048
@@ -35,5 +43,9 @@ configdefault WIFI
 # Each scan result is an event, and the modem reports them in a burst
 configdefault NET_MGMT_EVENT_QUEUE_SIZE
 	default 16 if WIFI
+
+# Search for a fix with the modem's GNSS receiver, if the board has one
+configdefault GNSS
+	default y if $(dt_alias_enabled,gnss)
 
 source "Kconfig.zephyr"
