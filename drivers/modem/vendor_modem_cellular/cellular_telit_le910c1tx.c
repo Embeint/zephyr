@@ -55,6 +55,42 @@ MODEM_CHAT_MATCHES_DEFINE(telit_le910c1tx_unsol, MODEM_CELLULAR_COMMON_UNSOL_MAT
 MODEM_CELLULAR_OK_CHAT_MATCH_DEFINE(telit_le910c1tx_simdet_match, "#SIMDET: ", ",",
 				    telit_le910c1tx_on_simdet);
 
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+
+/*
+ * Leaves the cellular radio off, as MODEM_CELLULAR_SPLIT expects. The driver enables the error
+ * codes and reports it relies on once the AT command channel is open.
+ */
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(
+	telit_le910c1tx_init_chat_script_cmds, MODEM_CHAT_SCRIPT_CMD_RESP("ATE0", ok_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#CFLO=1", ok_match, telit_le910c1tx_cflo_required),
+	/* Commands sent immediately after enabling command mode flow control are
+	 * occasionally dropped without a response. Send a sacrificial command.
+	 */
+	MODEM_CHAT_SCRIPT_CMD_RESP_NONE_COND("AT", 100, telit_le910c1tx_cflo_required),
+	MODEM_CHAT_SCRIPT_CMD_RESP("AT#STIA=0", ok_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#SIMINCFG=0,0", ok_match,
+					telit_le910c1tx_sim_detect_active_low),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#SIMINCFG=0,1", ok_match,
+					telit_le910c1tx_sim_detect_active_high),
+	MODEM_CHAT_SCRIPT_CMD_RESP_MULT_COND("AT#SIMDET?", telit_le910c1tx_simdet_match,
+					     telit_le910c1tx_sim_detect_configured),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#SIMDET=2", ok_match,
+					telit_le910c1tx_simdet_pin_required),
+	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#SIMDET=1", ok_match,
+					telit_le910c1tx_simdet_force_present_required),
+	/* Delay required for changes to AT#SIMDET */
+	MODEM_CHAT_SCRIPT_CMD_RESP_NONE_COND("", 5000, telit_le910c1tx_simdet_required),
+	/* Also deactivates the SIM, see MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF */
+	MODEM_CHAT_SCRIPT_CMD_RESP("AT+CFUN=4", ok_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CGSN", imei_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CGMM", cgmm_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CGMI", cgmi_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CGMR", cgmr_match),
+	MODEM_CHAT_SCRIPT_CMD_RESP_NONE("AT+CMUX=0,0,5," STRINGIFY(CONFIG_MODEM_CMUX_MTU), 1000));
+
+#else /* CONFIG_MODEM_CELLULAR_SPLIT */
+
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(
 	telit_le910c1tx_init_chat_script_cmds, MODEM_CHAT_SCRIPT_CMD_RESP("ATE0", ok_match),
 	MODEM_CHAT_SCRIPT_CMD_RESP_COND("AT#CFLO=1", ok_match, telit_le910c1tx_cflo_required),
@@ -89,9 +125,58 @@ MODEM_CHAT_SCRIPT_CMDS_DEFINE(
 	MODEM_CHAT_SCRIPT_CMD_RESP_NONE("AT", 5000),
 	MODEM_CHAT_SCRIPT_CMD_RESP_NONE("AT+CMUX=0,0,5," STRINGIFY(CONFIG_MODEM_CMUX_MTU), 1000));
 
+#endif /* CONFIG_MODEM_CELLULAR_SPLIT */
+
 /* Timeout accounts for the optional AT#SIMDET delay */
 MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_init_chat_script, telit_le910c1tx_init_chat_script_cmds,
 			 abort_matches, modem_cellular_chat_callback_handler, 15);
+
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+
+/* SIM queries that also complete on ERROR, so that a failed query does not skip the other */
+MODEM_CHAT_MATCHES_DEFINE(telit_le910c1tx_try_iccid_matches,
+			  MODEM_CHAT_MATCH_INITIALIZER("+ICCID: ", "", modem_cellular_chat_on_iccid,
+						       false, true),
+			  MODEM_CHAT_MATCH("OK", "", NULL), MODEM_CHAT_MATCH("ERROR", "", NULL));
+MODEM_CHAT_MATCHES_DEFINE(telit_le910c1tx_try_cimi_matches,
+			  MODEM_CHAT_MATCH_INITIALIZER("", "", modem_cellular_chat_on_imsi, false,
+						       true),
+			  MODEM_CHAT_MATCH("OK", "", NULL), MODEM_CHAT_MATCH("ERROR", "", NULL));
+
+/*
+ * Run once the SIM is ready, before RF level requests are acted on, so that e.g. the APN can be
+ * selected from the IMSI
+ */
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_sim_ready_chat_script_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+ICCID",
+							      telit_le910c1tx_try_iccid_matches),
+			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CIMI",
+							      telit_le910c1tx_try_cimi_matches));
+
+MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_sim_ready_chat_script,
+			 telit_le910c1tx_sim_ready_chat_script_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 10);
+
+/*
+ * AT+CFUN=4 completes before the SIM is deactivated, and an AT+CFUN=1 sent before then is
+ * undone, leaving the radio off. The delay lets the deactivation finish.
+ */
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_rf_off_chat_script_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP("AT+CFUN=4", ok_match),
+			      MODEM_CHAT_SCRIPT_CMD_RESP_NONE("", 1000));
+
+MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_rf_off_chat_script,
+			 telit_le910c1tx_rf_off_chat_script_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 10);
+
+MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_rf_full_chat_script_cmds,
+			      MODEM_CHAT_SCRIPT_CMD_RESP("AT+CFUN=1", ok_match));
+
+MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_rf_full_chat_script,
+			 telit_le910c1tx_rf_full_chat_script_cmds, abort_matches,
+			 modem_cellular_chat_callback_handler, 10);
+
+#else /* CONFIG_MODEM_CELLULAR_SPLIT */
 
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_network_chat_script_cmds,
 			      MODEM_CHAT_SCRIPT_CMD_RESP("ATE0", ok_match),
@@ -102,6 +187,8 @@ MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_network_chat_script_cmds,
 MODEM_CHAT_SCRIPT_DEFINE(telit_le910c1tx_network_chat_script,
 			 telit_le910c1tx_network_chat_script_cmds, abort_matches,
 			 modem_cellular_chat_callback_handler, 10);
+
+#endif /* CONFIG_MODEM_CELLULAR_SPLIT */
 
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(telit_le910c1tx_dial_chat_script_cmds,
 			      MODEM_CHAT_SCRIPT_CMD_RESP("AT", ok_match),
@@ -213,10 +300,18 @@ static const struct modem_cellular_vendor_config_common telit_le910c1tx_vendor =
 	/* clang-format off */
 	.scripts = {
 		.init = &telit_le910c1tx_init_chat_script,
-		.network = &telit_le910c1tx_network_chat_script,
 		.dial = &telit_le910c1tx_dial_chat_script,
 		.periodic = &telit_le910c1tx_periodic_chat_script,
 		.dlci_setup = &telit_le910c1tx_dlci_setup_chat_script,
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+		.rf_level = {
+			[CELLULAR_RF_LEVEL_OFF] = &telit_le910c1tx_rf_off_chat_script,
+			[CELLULAR_RF_LEVEL_FULL] = &telit_le910c1tx_rf_full_chat_script,
+		},
+		.sim_ready = &telit_le910c1tx_sim_ready_chat_script,
+#else
+		.network = &telit_le910c1tx_network_chat_script,
+#endif
 	},
 	.unsol_matches = {
 		.matches = telit_le910c1tx_unsol,
@@ -232,10 +327,12 @@ static const struct modem_cellular_vendor_config_common telit_le910c1tx_vendor =
 	.reset_pulse_duration_ms = 250,
 	.startup_time_ms = 30000,
 	.shutdown_time_ms = 5000,
+	/* AT+CFUN=4 deactivates the SIM along with the radio */
+	.quirks = MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF,
 };
 
 #define MODEM_CELLULAR_DEVICE_TELIT_LE910C1TX(inst)                                                \
-	MODEM_DT_INST_PPP_DEFINE(inst, MODEM_CELLULAR_INST_NAME(ppp, inst), NULL, 1500, 64);       \
+	MODEM_CELLULAR_PPP_DEFINE(inst, NULL, 1500, 64);                                           \
                                                                                                    \
 	static const struct telit_le910c1tx_config MODEM_CELLULAR_INST_NAME(vendor_inst, inst) = { \
 		.bus_has_hwfc = DT_PROP(DT_INST_BUS(inst), hw_flow_control),                       \
