@@ -326,7 +326,7 @@ static const struct modem_cellular_vendor_config_common telit_le910c1tx_vendor =
 	.shutdown_power_pulse_duration_ms = 2750,
 	.reset_pulse_duration_ms = 250,
 	.startup_time_ms = 30000,
-	.shutdown_time_ms = 5000,
+	.shutdown_time_ms = 30000,
 	/* AT+CFUN=4 deactivates the SIM along with the radio */
 	.quirks = MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF,
 };
