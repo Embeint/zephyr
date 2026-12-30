@@ -1,0 +1,35 @@
+# Copyright (c) 2026 Embeint Inc
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  PPP data call of a cellular modem driven by CONFIG_MODEM_CELLULAR_SPLIT.
+
+  A child node of the modem defines a PPP device and its PPP network
+  interface. The interface holds a runtime PM reference on the device
+  while it is up, and the device holds a data context request on the
+  modem, which powers the modem up and switches its cellular radio to
+  full functionality, while it dials the data call on the modem's PPP
+  channel. Modems without the node have neither.
+
+    &modem {
+        ppp {
+            compatible = "zephyr,cellular-modem-ppp";
+        };
+    };
+
+compatible: "zephyr,cellular-modem-ppp"
+
+properties:
+  mtu:
+    type: int
+    default: 1500
+    description: |
+      Maximum size of the network packet data sent and received on the
+      PPP network interface.
+
+  buffer-size:
+    type: int
+    default: 1500
+    description: |
+      Size of the buffers holding partial PPP frames being sent and
+      received.

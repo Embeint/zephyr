@@ -46,7 +46,10 @@ bool modem_cellular_status_is_registered(enum cellular_registration_status statu
 /* Whether any access technology is registered, at home or roaming */
 bool modem_cellular_is_registered(const struct modem_cellular_data *data);
 
-/* Whether registered, or with the data context active per +CGEV */
+/*
+ * Whether registered, or with the data context active per +CGEV. With MODEM_CELLULAR_SPLIT only
+ * the packet domain registration counts.
+ */
 bool modem_cellular_is_attached(const struct modem_cellular_data *data);
 
 /*
@@ -76,6 +79,10 @@ void modem_cellular_clear_registration_status(struct modem_cellular_data *data);
 void modem_cellular_emit_reg_state(struct modem_cellular_data *data,
 				   enum cellular_registration_status status);
 
+/* Stored status of the access technology of a +CxREG report, by its prefix, e.g. "+CEREG: " */
+enum cellular_registration_status *
+modem_cellular_registration_field(struct modem_cellular_data *data, const char *report);
+
 /*
  * Store the registration status reported by a +CREG, +CGREG, +CEREG or +C5GREG read command
  * answer or notification, along with any access technology it reports. @p status is set to
@@ -89,6 +96,13 @@ int modem_cellular_store_registration(struct modem_cellular_data *data, char **a
 				      enum cellular_registration_status *previous);
 
 /* Implementations of the cellular driver API */
+
+/*
+ * Convert the signal strength of @p type from the last +CSQ or +CESQ answer. Returns -EINVAL
+ * if the modem reported it unknown, or -ENOTSUP for another type.
+ */
+int modem_cellular_signal_value(const struct modem_cellular_data *data,
+				enum cellular_signal_type type, int16_t *value);
 
 int modem_cellular_get_registration_status(const struct device *dev,
 					   enum cellular_access_technology tech,
@@ -122,5 +136,11 @@ int modem_cellular_check_apn(const struct modem_cellular_data *data, const char 
 
 /* Store @p apn, validated with modem_cellular_check_apn(), as the APN in use */
 void modem_cellular_store_apn(struct modem_cellular_data *data, const char *apn);
+
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+/* Report @p event to the listeners whose mask includes it */
+void modem_cellular_notify_listeners(struct modem_cellular_data *data, uint32_t event,
+				     const void *payload);
+#endif
 
 #endif /* ZEPHYR_DRIVERS_MODEM_MODEM_CELLULAR_COMMON_H_ */

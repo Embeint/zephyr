@@ -6,10 +6,10 @@ config MODEM_CELLULAR_HW_DEPENDENCIES
 	depends on MODEM_CELLULAR
 	select MODEM_BACKEND_UART
 	select MODEM_CMUX
-	select MODEM_PPP
-	select NET_L2_PPP_MGMT
-	select NET_L2_PPP_OPTION_MRU
-	select NET_L2_PPP_PAP
+	select MODEM_PPP if MODEM_CELLULAR_LEGACY
+	select NET_L2_PPP_MGMT if MODEM_CELLULAR_LEGACY
+	select NET_L2_PPP_OPTION_MRU if MODEM_CELLULAR_LEGACY
+	select NET_L2_PPP_PAP if MODEM_CELLULAR_LEGACY
 	help
 	  This is required for standard operation of the driver on real
 	  hardware, and should only be disabled for testing that needs
@@ -47,6 +47,57 @@ config MODEM_CELLULAR
 	  features.
 
 if MODEM_CELLULAR
+
+choice MODEM_CELLULAR_IMPLEMENTATION
+	prompt "Cellular modem driver implementation"
+	default MODEM_CELLULAR_LEGACY
+
+config MODEM_CELLULAR_LEGACY
+	bool "Legacy driver"
+	help
+	  Build the cellular modem driver as a single device, which runs the
+	  modem, its radio and the PPP data call together.
+
+config MODEM_CELLULAR_SPLIT
+	bool "State Machine Framework based driver [EXPERIMENTAL]"
+	depends on PM_DEVICE_RUNTIME
+	select EXPERIMENTAL
+	select SMF
+	select SMF_ANCESTOR_SUPPORT
+	select MODEM_CHAT_COMMANDS_CONDITIONAL
+	help
+	  Build the cellular modem driver on the State Machine Framework.
+	  The core boots the modem until CMUX is connected and the AT command
+	  channel is set up, switches the cellular radio to the highest RF
+	  level requested, and powers the modem down again on suspend. A
+	  separate PPP device dials the data call on the PPP channel while the
+	  PPP network interface is up, holding a runtime PM reference on the
+	  core for as long.
+	  The PPP device and its network interface are defined from a
+	  zephyr,cellular-modem-ppp child node of the modem, see
+	  MODEM_CELLULAR_PPP, and modems without one have neither.
+	  Vendor drivers need an RF level script for each level they support,
+	  with the init script and the script that switches the cellular radio
+	  off leaving the SIM powered, unless the vendor sets
+	  MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF, which has the driver switch the
+	  radio on for the SIM.
+
+endchoice
+
+config MODEM_CELLULAR_PPP
+	bool "PPP data call of State Machine Framework based modems"
+	default y
+	depends on MODEM_CELLULAR_SPLIT
+	depends on DT_HAS_ZEPHYR_CELLULAR_MODEM_PPP_ENABLED
+	depends on NET_L2_PPP
+	select MODEM_PPP if MODEM_CELLULAR_HW_DEPENDENCIES
+	select NET_L2_PPP_MGMT if MODEM_CELLULAR_HW_DEPENDENCIES
+	select NET_L2_PPP_OPTION_MRU if MODEM_CELLULAR_HW_DEPENDENCIES
+	select NET_L2_PPP_PAP if MODEM_CELLULAR_HW_DEPENDENCIES
+	help
+	  Define a PPP device and its PPP network interface for each
+	  zephyr,cellular-modem-ppp child node of a modem. The device dials
+	  the data call on the modem's PPP channel while the interface is up.
 
 config MODEM_CELLULAR_PDP_CONTEXT_ID
 	int "PDP context identifier used for the data call"
@@ -105,6 +156,11 @@ config MODEM_CELLULAR_PERIODIC_SCRIPT_MS
 	int "Periodic script interval in milliseconds"
 	default 30000 if DT_HAS_NORDIC_NRF93M1_ENABLED
 	default 2000
+	help
+	  Interval between runs of the vendor's periodic script while the modem
+	  is ready. MODEM_CELLULAR_SPLIT requires every vendor to supply a periodic
+	  script, as it is the only check that finds a modem that stops
+	  answering once ready.
 
 config MODEM_CELLULAR_UART_BUFFER_SIZES
 	int "The UART receive and transmit buffer sizes in bytes."
@@ -138,23 +194,67 @@ config MODEM_CMUX_MSC_FC_THRESHOLD
 	default 0 if DT_HAS_TELIT_LEX10Q1_ENABLED
 
 config MODEM_CELLULAR_MAX_SCRIPT_FAILURES
-	int "Maximum consecutive script failures before suspending"
+	int "Maximum consecutive script failures per attempt"
 	range 0 255
 	default 3
 	help
-	  Number of consecutive chat-script failures tolerated before the driver
-	  gives up on the current attempt and suspends to idle. A value of 0 gives
-	  up on the first failure.
+	  Number of consecutive chat-script failures before the driver gives up
+	  on the current attempt. With MODEM_CELLULAR_SPLIT, board initialization
+	  and periodic checks have separate counts, and either reaching the
+	  limit starts recovery. A value of 0 gives up on the first failure.
 
 config MODEM_CELLULAR_MAX_RECOVERIES
 	int "Maximum consecutive recovery attempts before suspending"
 	range 0 255
 	default 10
 	help
-	  After this many consecutive init or CMUX-connect recovery attempts without
+	  After this many consecutive recovery attempts without
 	  restored service, the driver suspends to idle instead of resetting the modem
-	  indefinitely. The counter resets once CMUX reconnects. Set to 0 to retry
-	  without a limit.
+	  indefinitely. The counter resets once CMUX reconnects, or with
+	  MODEM_CELLULAR_SPLIT once the modem is ready and its periodic script
+	  succeeds. Set to 0 to retry without a limit.
+
+	  With MODEM_CELLULAR_SPLIT and runtime power management, a terminal
+	  failure emits CELLULAR_EVENT_MODEM_FAILED. Release all runtime PM
+	  references, including RF level requests, before acquiring a new
+	  reference to restart the modem.
+
+config MODEM_CELLULAR_SIM_TIMEOUT_MS
+	int "Time allowed for the SIM to become ready, in milliseconds"
+	depends on MODEM_CELLULAR_SPLIT
+	range 0 600000
+	default 5000
+	help
+	  Once the AT command channel is set up, the SIM status is queried with
+	  AT+CPIN? until the SIM is ready, the SIM reports an error that will
+	  not clear, such as a PIN being required, or this time has passed.
+	  On modems with MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF, a SIM reported
+	  as not inserted is only taken as such once this time has passed, and
+	  the same time is allowed for the SIM to start up again before the
+	  data context is configured each time the RF is switched on.
+	  Each outcome is reported with CELLULAR_EVENT_SIM_STATUS_CHANGED, and
+	  the modem is brought up regardless.
+
+config MODEM_CELLULAR_RF_RETRY_MS
+	int "RF level change retry interval, in milliseconds"
+	depends on MODEM_CELLULAR_SPLIT
+	range 100 600000
+	default 1000
+	help
+	  Delay between attempts to switch the modem's RF level, after the RF
+	  level script fails.
+
+config MODEM_CELLULAR_RF_MAX_RETRIES
+	int "Maximum RF level change retries"
+	depends on MODEM_CELLULAR_SPLIT
+	range 0 255
+	default 2
+	help
+	  Number of additional attempts after the first failure of an RF level
+	  script that switches the RF up. A value of 0 gives up on the first
+	  failure. Scripts that switch the RF down are retried while the level
+	  is not requested. APN configuration failures are reported
+	  immediately.
 
 config MODEM_CELLULAR_RECOVERY_BACKOFF_MS
 	int "Recovery backoff step in milliseconds"

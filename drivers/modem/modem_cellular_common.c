@@ -37,6 +37,10 @@ void modem_cellular_emit_event(struct modem_cellular_data *data,
 	if ((cb.fn != NULL) && ((cb.mask & evt) != 0U)) {
 		cb.fn(data->dev, evt, payload, cb.user_data);
 	}
+
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+	modem_cellular_notify_listeners(data, evt, payload);
+#endif
 }
 
 /*
@@ -272,6 +276,50 @@ void modem_cellular_chat_on_cesq(struct modem_chat *chat, char **argv, uint16_t 
 
 	data->rsrq = (uint8_t)strtol(argv[5], NULL, 10);
 	data->rsrp = (uint8_t)strtol(argv[6], NULL, 10);
+}
+
+/* Values reported unknown */
+#define CSQ_RSSI_UNKNOWN  (99)
+#define CESQ_RSRP_UNKNOWN (255)
+#define CESQ_RSRQ_UNKNOWN (255)
+
+/*
+ * +CSQ: <rssi>,<ber> gives the RSSI from -113 dBm for 0 to -51 dBm for 31, in 2 dB steps.
+ * +CESQ: <rxlev>,<ber>,<rscp>,<ecn0>,<rsrq>,<rsrp> gives the RSRQ from -20 dB for 0 to -3 dB
+ * for 34, in 0.5 dB steps, and the RSRP from -140 dBm for 0 to -44 dBm for 97.
+ */
+#define CSQ_RSSI_TO_DB(v)  (-113 + (2 * (v)))
+#define CESQ_RSRP_TO_DB(v) (-140 + (v))
+#define CESQ_RSRQ_TO_DB(v) (-20 + ((v) / 2))
+
+int modem_cellular_signal_value(const struct modem_cellular_data *data,
+				enum cellular_signal_type type, int16_t *value)
+{
+	switch (type) {
+	case CELLULAR_SIGNAL_RSSI:
+		if (data->rssi == CSQ_RSSI_UNKNOWN) {
+			return -EINVAL;
+		}
+		*value = (int16_t)CSQ_RSSI_TO_DB(data->rssi);
+		return 0;
+
+	case CELLULAR_SIGNAL_RSRP:
+		if (data->rsrp == CESQ_RSRP_UNKNOWN) {
+			return -EINVAL;
+		}
+		*value = (int16_t)CESQ_RSRP_TO_DB(data->rsrp);
+		return 0;
+
+	case CELLULAR_SIGNAL_RSRQ:
+		if (data->rsrq == CESQ_RSRQ_UNKNOWN) {
+			return -EINVAL;
+		}
+		*value = (int16_t)CESQ_RSRQ_TO_DB(data->rsrq);
+		return 0;
+
+	default:
+		return -ENOTSUP;
+	}
 }
 
 void modem_cellular_chat_on_iccid(struct modem_chat *chat, char **argv, uint16_t argc,
@@ -523,6 +571,20 @@ int modem_cellular_get_registration_status(const struct device *dev,
 	return ret;
 }
 
+enum cellular_registration_status *
+modem_cellular_registration_field(struct modem_cellular_data *data, const char *report)
+{
+	if (strcmp(report, "+CREG: ") == 0) {
+		return &data->registration_status_gsm;
+	} else if (strcmp(report, "+CGREG: ") == 0) {
+		return &data->registration_status_gprs;
+	} else if (strcmp(report, "+C5GREG: ") == 0) {
+		return &data->registration_status_5g;
+	}
+	/* +CEREG */
+	return &data->registration_status_lte;
+}
+
 int modem_cellular_store_registration(struct modem_cellular_data *data, char **argv, uint16_t argc,
 				      enum cellular_registration_status *status,
 				      enum cellular_registration_status *previous)
@@ -558,24 +620,26 @@ int modem_cellular_store_registration(struct modem_cellular_data *data, char **a
 	}
 	LOG_DBG("REG %d AcT %d", *status, data->access_tech);
 
-	if (strcmp(argv[0], "+CREG: ") == 0) {
-		stored = &data->registration_status_gsm;
-	} else if (strcmp(argv[0], "+CGREG: ") == 0) {
-		stored = &data->registration_status_gprs;
-	} else if (strcmp(argv[0], "+C5GREG: ") == 0) {
-		stored = &data->registration_status_5g;
-	} else { /* CEREG */
-		stored = &data->registration_status_lte;
-	}
-
+	stored = modem_cellular_registration_field(data, argv[0]);
 	*previous = *stored;
 	*stored = *status;
 	return 0;
 }
 
-/* Whether a data call can be made: registered, or with the data context active per +CGEV */
+/*
+ * Whether a data call can be made: registered, or with the data context active per +CGEV.
+ * MODEM_CELLULAR_SPLIT only counts the packet domain registration, as a circuit-switched +CREG
+ * registration outlives a detach from the packet domain.
+ */
 bool modem_cellular_is_attached(const struct modem_cellular_data *data)
 {
+	if (IS_ENABLED(CONFIG_MODEM_CELLULAR_SPLIT)) {
+		return modem_cellular_status_is_registered(data->registration_status_gprs) ||
+		       modem_cellular_status_is_registered(data->registration_status_lte) ||
+		       modem_cellular_status_is_registered(data->registration_status_5g) ||
+		       data->pdn_active;
+	}
+
 	return modem_cellular_is_registered(data) || data->pdn_active;
 }
 

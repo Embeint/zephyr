@@ -41,16 +41,6 @@ LOG_MODULE_REGISTER(modem_cellular, CONFIG_MODEM_LOG_LEVEL);
 #define MODEM_CELLULAR_CHAT_BUSY_RETRY_TIMEOUT K_MSEC(100)
 #define MODEM_CELLULAR_STATUS_POLL_TIMEOUT     K_MSEC(100)
 
-/* Magic constants */
-#define CSQ_RSSI_UNKNOWN		     (99)
-#define CESQ_RSRP_UNKNOWN		     (255)
-#define CESQ_RSRQ_UNKNOWN		     (255)
-
-/* Magic numbers to units conversions */
-#define CSQ_RSSI_TO_DB(v) (-113 + (2 * (v)))
-#define CESQ_RSRP_TO_DB(v) (-140 + (v))
-#define CESQ_RSRQ_TO_DB(v) (-20 + ((v) / 2))
-
 BUILD_ASSERT(sizeof(enum modem_cellular_event) == 1, "Event enum expanded");
 
 
@@ -285,6 +275,31 @@ void modem_cellular_chat_callback_handler(struct modem_chat *chat,
 	} else {
 		modem_cellular_delegate_event_ptr(data, MODEM_CELLULAR_EVENT_SCRIPT_FAILED, script);
 	}
+}
+
+/* The vendor scripts switch the cellular radio on themselves */
+bool modem_cellular_run_check_rf_full(void *user_data)
+{
+	ARG_UNUSED(user_data);
+
+	return true;
+}
+
+bool modem_cellular_run_check_rf_not_full(void *user_data)
+{
+	return !modem_cellular_run_check_rf_full(user_data);
+}
+
+bool modem_cellular_run_check_rf_rx(void *user_data)
+{
+	return !modem_cellular_run_check_rf_off(user_data);
+}
+
+bool modem_cellular_run_check_rf_off(void *user_data)
+{
+	ARG_UNUSED(user_data);
+
+	return false;
 }
 
 void modem_cellular_chat_on_modem_ready(struct modem_chat *chat, char **argv, uint16_t argc,
@@ -2569,53 +2584,11 @@ MODEM_CHAT_SCRIPT_CMDS_DEFINE(get_signal_csq_chat_script_cmds,
 MODEM_CHAT_SCRIPT_DEFINE(get_signal_csq_chat_script, get_signal_csq_chat_script_cmds,
 			 abort_matches, modem_cellular_chat_callback_handler, 2);
 
-static inline int modem_cellular_csq_parse_rssi(uint8_t rssi, int16_t *value)
-{
-	/* AT+CSQ returns a response +CSQ: <rssi>,<ber> where:
-	 * - rssi is a integer from 0 to 31 whose values describes a signal strength
-	 *   between -113 dBm for 0 and -51dbM for 31 or unknown for 99
-	 * - ber is an integer from 0 to 7 that describes the error rate, it can also
-	 *   be 99 for an unknown error rate
-	 */
-	if (rssi == CSQ_RSSI_UNKNOWN) {
-		return -EINVAL;
-	}
-
-	*value = (int16_t)CSQ_RSSI_TO_DB(rssi);
-	return 0;
-}
-
 MODEM_CHAT_SCRIPT_CMDS_DEFINE(get_signal_cesq_chat_script_cmds,
 			      MODEM_CHAT_SCRIPT_CMD_RESP_MULT("AT+CESQ", cesq_match));
 
 MODEM_CHAT_SCRIPT_DEFINE(get_signal_cesq_chat_script, get_signal_cesq_chat_script_cmds,
 			 abort_matches, modem_cellular_chat_callback_handler, 2);
-
-/* AT+CESQ returns a response +CESQ: <rxlev>,<ber>,<rscp>,<ecn0>,<rsrq>,<rsrp> where:
- * - rsrq is a integer from 0 to 34 whose values describes the Reference Signal Receive
- *   Quality between -20 dB for 0 and -3 dB for 34 (0.5 dB steps), or unknown for 255
- * - rsrp is an integer from 0 to 97 that describes the Reference Signal Receive Power
- *   between -140 dBm for 0 and -44 dBm for 97 (1 dBm steps), or unknown for 255
- */
-static inline int modem_cellular_cesq_parse_rsrp(uint8_t rsrp, int16_t *value)
-{
-	if (rsrp == CESQ_RSRP_UNKNOWN) {
-		return -EINVAL;
-	}
-
-	*value = (int16_t)CESQ_RSRP_TO_DB(rsrp);
-	return 0;
-}
-
-static inline int modem_cellular_cesq_parse_rsrq(uint8_t rsrq, int16_t *value)
-{
-	if (rsrq == CESQ_RSRQ_UNKNOWN) {
-		return -EINVAL;
-	}
-
-	*value = (int16_t)CESQ_RSRQ_TO_DB(rsrq);
-	return 0;
-}
 
 static int modem_cellular_get_signal(const struct device *dev,
 				     const enum cellular_signal_type type,
@@ -2657,26 +2630,7 @@ static int modem_cellular_get_signal(const struct device *dev,
 		return ret;
 	}
 
-	/* Parse received value */
-	switch (type) {
-	case CELLULAR_SIGNAL_RSSI:
-		ret = modem_cellular_csq_parse_rssi(data->rssi, value);
-		break;
-
-	case CELLULAR_SIGNAL_RSRP:
-		ret = modem_cellular_cesq_parse_rsrp(data->rsrp, value);
-		break;
-
-	case CELLULAR_SIGNAL_RSRQ:
-		ret = modem_cellular_cesq_parse_rsrq(data->rsrq, value);
-		break;
-
-	default:
-		ret = -ENOTSUP;
-		break;
-	}
-
-	return ret;
+	return modem_cellular_signal_value(data, type, value);
 }
 
 static int modem_cellular_set_apn(const struct device *dev, const char *apn)

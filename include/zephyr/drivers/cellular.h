@@ -173,12 +173,19 @@ enum cellular_event {
 	CELLULAR_EVENT_MODEM_SUSPENDED = BIT(4),
 	/** The data context used for the data call was reported activated or deactivated */
 	CELLULAR_EVENT_DATA_CONTEXT_CHANGED = BIT(5),
-	/** The modem could not be brought up, and has been powered down */
+	/**
+	 * The modem exhausted recovery attempts. Emitted before
+	 * @ref CELLULAR_EVENT_MODEM_SUSPENDED.
+	 */
 	CELLULAR_EVENT_MODEM_FAILED = BIT(6),
 	/** The SIM status was found after the modem started */
 	CELLULAR_EVENT_SIM_STATUS_CHANGED = BIT(7),
 	/** The modem has started and is ready for commands. Not reported by every driver. */
 	CELLULAR_EVENT_MODEM_READY = BIT(8),
+	/** The modem gave up switching the cellular radio up to a requested level. */
+	CELLULAR_EVENT_RF_FAILED = BIT(9),
+	/** The level the modem has switched the cellular radio to changed. */
+	CELLULAR_EVENT_RF_LEVEL_CHANGED = BIT(10),
 };
 
 /* Opaque bit-mask large enough for all current & future events */
@@ -207,6 +214,41 @@ struct cellular_evt_data_context {
 /** Payload for @ref CELLULAR_EVENT_MODEM_FAILED */
 struct cellular_evt_modem_failed {
 	int reason; /**< Negative errno value describing the failure */
+};
+
+/**
+ * Functionality levels of the cellular radio, after the AT+CFUN levels of 3GPP TS 27.007. Each
+ * level can do what the levels below it do. Other functions of the modem, such as GNSS, are not
+ * part of the level.
+ */
+enum cellular_rf_level {
+	/** Cellular radio off, the SIM still powered */
+	CELLULAR_RF_LEVEL_OFF,
+	/** Receiver only, for scans, without transmitting or attaching */
+	CELLULAR_RF_LEVEL_RX_ONLY,
+	/** Full functionality, registered for data */
+	CELLULAR_RF_LEVEL_FULL,
+	/** Number of levels */
+	CELLULAR_RF_LEVEL_COUNT,
+};
+
+/** Stage at which switching the cellular radio up to a level failed. */
+enum cellular_rf_failure {
+	/** The data context could not be configured with the APN. */
+	CELLULAR_RF_FAILURE_APN,
+	/** The modem did not complete the command sequence switching the level. */
+	CELLULAR_RF_FAILURE_SCRIPT,
+};
+
+/** Payload for @ref CELLULAR_EVENT_RF_FAILED. */
+struct cellular_evt_rf_failed {
+	enum cellular_rf_level level;   /**< Level that failed */
+	enum cellular_rf_failure cause; /**< Stage that failed */
+};
+
+/** Payload for @ref CELLULAR_EVENT_RF_LEVEL_CHANGED. */
+struct cellular_evt_rf_level {
+	enum cellular_rf_level level; /**< Level the cellular radio is now at */
 };
 
 /** Payload for @ref CELLULAR_EVENT_SIM_STATUS_CHANGED */

@@ -25,6 +25,7 @@
 #include <zephyr/modem/ppp.h>
 #include <zephyr/sys/iterable_sections.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -83,36 +84,119 @@ struct modem_cellular_user_pipe {
  * Only initialization (via @a init or instance @a multi_init) and dial scripts are mandatory,
  * other scripts are optional.
  *
- * If the network script is provided, it will be used to wait for network registration
- * before issuing the dial script.
+ * With the legacy driver, if the network script is provided, it is used to wait for
+ * network registration before issuing the dial script. If it is not provided, the dial script
+ * is expected to configure the network registration and the modem waits for registration after
+ * the dial script completes.
  *
- * If the network script is not provided, the dial script is expected to
- * configure the network registration and the modem will wait for
- * registration after the dial script completes.
- *
+ * With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, each script runs in a fixed step of the boot or of
+ * the RF level control, as documented on each member. The scripts run with the instance's
+ * @c modem_cellular_data as user data, and must be defined with
+ * modem_cellular_chat_callback_handler() as their callback, through which the driver gets
+ * their results. The init script (or the instance @a multi_init scripts), the dial script and
+ * the RF level scripts for @ref CELLULAR_RF_LEVEL_OFF and @ref CELLULAR_RF_LEVEL_FULL are
+ * required, which modem_cellular_init() asserts.
+ * After the init script, every script but the shutdown script runs on the AT command channel,
+ * CMUX DLCI 1, except for the dial script, which runs on the PPP channel, CMUX DLCI 2. The
+ * driver tracks the registration from +CREG, +CGREG, +CEREG or +C5GREG reports and the data
+ * context from +CGEV reports on the AT command channel. Modems may keep the settings for these
+ * reports per CMUX channel, so once the DLCI setup script has run the driver enables them on
+ * the AT command channel itself, with AT+CEREG=3, or AT+CEREG=2 if the modem rejects it, and
+ * AT+CGEREP=1, after enabling numeric +CME ERROR codes with AT+CMEE=1, which it reads the SIM
+ * status from. Scripts are not
+ * expected to enable them, but may enable +CREG, +CGREG or +C5GREG reports where the modem
+ * needs them.
  */
 struct modem_cellular_config_scripts {
-	/** Script that initializes the modem and enables CMUX. Exactly one of this and
+	/**
+	 * Script that initializes the modem and enables CMUX. Exactly one of this and
 	 * @a multi_init in @ref modem_cellular_vendor_config_inst must be non-NULL.
+	 *
+	 * With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, run on the UART once the modem is powered,
+	 * and expected to end by switching the modem to CMUX, e.g. with AT+CMUX=0. It is expected
+	 * to leave the cellular radio off with the SIM powered, e.g. with AT+CFUN=4, or off alone
+	 * with @ref MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF. A failure recovers the modem.
 	 */
 	const struct modem_chat_script *init;
-	/** Optional script that waits for network registration before dialing. */
+	/**
+	 * Optional script that waits for network registration before dialing.
+	 *
+	 * Not used with @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, which registers once the LTE radio
+	 * function is switched on.
+	 */
 	const struct modem_chat_script *network;
-	/** Script that starts the PPP data connection. Must not be NULL. */
+	/**
+	 * Script that starts the PPP data connection. Must not be NULL.
+	 *
+	 * With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, run by the PPP device on the PPP channel once
+	 * the modem is attached, and expected to complete on CONNECT. A failure is retried after
+	 * @kconfig{CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS}.
+	 */
 	const struct modem_chat_script *dial;
-	/** Optional script that periodically polls modem state while registered. */
+	/**
+	 * Optional script that periodically polls modem state while registered.
+	 *
+	 * With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, run every
+	 * @kconfig{CONFIG_MODEM_CELLULAR_PERIODIC_SCRIPT_MS} while the AT command channel is
+	 * ready, whatever the RF level, and never while an RF level script runs. Commands that
+	 * need a level can be made conditional on it, e.g. with
+	 * modem_cellular_run_check_rf_full(). Its success reports the modem as
+	 * responsive, and @kconfig{CONFIG_MODEM_CELLULAR_MAX_SCRIPT_FAILURES} consecutive failures
+	 * recover the modem.
+	 */
 	const struct modem_chat_script *periodic;
-	/** Optional script that prepares the modem for power-off. */
+	/**
+	 * Optional script that prepares the modem for power-off.
+	 *
+	 * With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, run on the UART once CMUX is disconnected, or
+	 * on the AT command channel if CMUX does not disconnect, and expected to complete once
+	 * the modem is powering down. A failure falls back to the power key, if there is one.
+	 */
 	const struct modem_chat_script *shutdown;
 	/**
 	 * Optional script for configuring AT command channels after opening.
 	 *
-	 * Run on DLCI1 and DLCI2 before anything else, and provided to the users of the user
-	 * pipes through their pipelink. Users run a copy of the script with their own chat
-	 * instance, without the completion callback, and with the script user data set to the
-	 * driver data so match callbacks and run checks behave as on DLCI1 and DLCI2.
+	 * Provided to the users of the user pipes through their pipelink. Users run a copy of the
+	 * script with their own chat instance, without the completion callback, and with the
+	 * script user data set to the driver data so match callbacks and run checks behave as on
+	 * the channels of the driver.
+	 *
+	 * The legacy driver runs it on DLCI1 and DLCI2 before anything else. With
+	 * @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, run on the AT command channel only, once it is
+	 * open, before the driver enables the error codes and reports it relies on and checks the
+	 * SIM. A failure is logged, and the modem brought up regardless.
 	 */
 	const struct modem_chat_script *dlci_setup;
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT) || defined(__DOXYGEN__)
+	/**
+	 * Scripts that switch the cellular radio, indexed by @ref cellular_rf_level. Only
+	 * available with @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}.
+	 *
+	 * The script of a level puts the cellular radio at exactly that level from whichever
+	 * level it is at, leaving the modem's other functions, such as GNSS, as they are, e.g.
+	 * AT+CFUN=4, AT+CFUN=2 and AT+CFUN=1. The scripts of @ref CELLULAR_RF_LEVEL_OFF and
+	 * @ref CELLULAR_RF_LEVEL_FULL are required. Without a script for
+	 * @ref CELLULAR_RF_LEVEL_RX_ONLY, @ref CELLULAR_RF_LEVEL_FULL is used in its place.
+	 *
+	 * Run on the AT command channel when the levels requested change, and with
+	 * @ref CELLULAR_RF_LEVEL_OFF before the modem is powered down at another level. The data
+	 * context is configured with the APN before @ref CELLULAR_RF_LEVEL_FULL while it is
+	 * requested, and the registration reports are already enabled by the driver. A failure is
+	 * retried after @kconfig{CONFIG_MODEM_CELLULAR_RF_RETRY_MS}, up to
+	 * @kconfig{CONFIG_MODEM_CELLULAR_RF_MAX_RETRIES} times when switching up, or ignored by a
+	 * power down.
+	 */
+	const struct modem_chat_script *rf_level[CELLULAR_RF_LEVEL_COUNT];
+	/**
+	 * Optional script run once AT+CPIN? reports the SIM ready after the modem starts, e.g. to
+	 * read the IMSI and ICCID. Only available with @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}.
+	 *
+	 * Run on the AT command channel before any board-specific init script and before any
+	 * RF level is first switched to, so that e.g. the APN can be selected from the IMSI.
+	 * A failure is logged, and the modem brought up regardless.
+	 */
+	const struct modem_chat_script *sim_ready;
+#endif
 };
 
 /**
@@ -132,6 +216,29 @@ struct modem_cellular_config_scripts {
  * without querying the modem.
  */
 #define MODEM_CELLULAR_QUIRK_RSSI_NOT_SUPPORTED BIT(1)
+
+/**
+ * @brief The modem only gives access to its SIM while the cellular radio is on.
+ *
+ * E.g. AT+CFUN=4 deactivates the SIM as well as switching the cellular radio off, so the SIM
+ * cannot be queried or the data context configured with the radio off. With
+ * @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, the driver switches the radio on for its SIM operations
+ * with the script of @ref CELLULAR_RF_LEVEL_FULL:
+ *
+ * - While it brings the modem up, from enabling its reports until the SIM ready and board init
+ *   scripts have run. It then switches the radio off again with the script of
+ *   @ref CELLULAR_RF_LEVEL_OFF, unless @ref CELLULAR_RF_LEVEL_FULL is already requested.
+ * - When it configures the data context, which it does once the radio is at
+ *   @ref CELLULAR_RF_LEVEL_FULL rather than before. It first waits for the SIM to report itself
+ *   ready again, and retries a failed configuration.
+ *
+ * The SIM can report itself not inserted while it starts up, so that is only taken as final,
+ * and the data context configuration only given up on, once
+ * @kconfig{CONFIG_MODEM_CELLULAR_SIM_TIMEOUT_MS} has passed. The modem may register with the
+ * network while the radio is on for the SIM, and may attach with the data context it held
+ * before the driver configures it. Not used by the legacy driver.
+ */
+#define MODEM_CELLULAR_QUIRK_SIM_REQUIRES_RF BIT(2)
 
 /** @} */
 
@@ -205,11 +312,20 @@ struct modem_cellular_vendor_config_inst {
 	 *
 	 * Exactly one of this and @a init in @ref modem_cellular_config_scripts must be non-NULL.
 	 * When set, @a multi_init_num must be greater than zero.
+	 *
+	 * With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, the scripts together are expected to do what
+	 * the @a init script does, and a failure of any of them recovers the modem.
 	 */
 	const struct modem_chat_script **multi_init;
 	/** Number of scripts in @a multi_init array */
 	uint8_t multi_init_num;
-	/** Optional script that configures the modem's UART baud rate. */
+	/**
+	 * Optional script that configures the modem's UART baud rate.
+	 *
+	 * With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}, run on the UART at the baud rate the modem
+	 * powers up at, before the init script, which then runs at @a target_baudrate. A failure
+	 * is taken to mean the modem already runs at the new baud rate.
+	 */
 	const struct modem_chat_script *set_baudrate;
 	/** Integer baudrate associated with @a set_baudrate */
 	uint32_t target_baudrate;
@@ -229,11 +345,11 @@ struct modem_cellular_vendor_config {
 
 /** @cond INTERNAL_HIDDEN */
 
-/* Initialise the members of struct modem_cellular_config shared by every implementation */
+/* Initialise the members of struct modem_cellular_config shared by both implementations */
 #define Z_MODEM_CELLULAR_CONFIG_INIT(inst, vendor_config)                                          \
 	.uart = DEVICE_DT_GET(DT_INST_BUS(inst)),                                                  \
 	.vendor = vendor_config,                                                                   \
-	.ppp = &MODEM_CELLULAR_INST_NAME(ppp, inst),                                               \
+	IF_DISABLED(CONFIG_MODEM_CELLULAR_SPLIT, (.ppp = &MODEM_CELLULAR_INST_NAME(ppp, inst),))   \
 	.power_gpio = GPIO_DT_SPEC_INST_GET_OR(inst, mdm_power_gpios, {}),                         \
 	.reset_gpio = GPIO_DT_SPEC_INST_GET_OR(inst, mdm_reset_gpios, {}),                         \
 	.wake_gpio = GPIO_DT_SPEC_INST_GET_OR(inst, mdm_wake_gpios, {}),                           \
@@ -268,7 +384,11 @@ struct modem_cellular_vendor_config {
 /** @endcond */
 
 /* The state machine implementation, with its runtime data and configuration */
+#if defined(CONFIG_MODEM_CELLULAR_SPLIT)
+#include <zephyr/drivers/modem/modem_cellular_core.h>
+#else
 #include <zephyr/drivers/modem/modem_cellular_legacy.h>
+#endif
 
 /** @cond INTERNAL_HIDDEN */
 
@@ -365,6 +485,66 @@ void modem_cellular_chat_callback_handler(struct modem_chat *chat,
 					  enum modem_chat_script_result result,
 					  const struct modem_chat_script_completion_info *info,
 					  void *user_data);
+
+/**
+ * @brief Run check for script commands that need the cellular radio at full functionality.
+ *
+ * Pass it as the @c _run_check of @ref MODEM_CHAT_SCRIPT_CMD_RESP_COND and its variants in the
+ * scripts of a @ref modem_cellular_vendor_config, which requires
+ * @kconfig{CONFIG_MODEM_CHAT_COMMANDS_CONDITIONAL}. With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT}
+ * the command runs while the level the driver last switched the cellular radio to is
+ * @ref CELLULAR_RF_LEVEL_FULL. In an RF level script, that is the level being switched from.
+ * The legacy driver leaves the cellular radio to the vendor scripts, so the command always runs.
+ *
+ * Changes to the level made outside of the driver, such as through a user pipe, are not seen.
+ *
+ * @param user_data User data the driver runs its scripts with.
+ *
+ * @retval true At @ref CELLULAR_RF_LEVEL_FULL, the command is run.
+ * @retval false Below @ref CELLULAR_RF_LEVEL_FULL, the command is skipped.
+ */
+bool modem_cellular_run_check_rf_full(void *user_data);
+
+/**
+ * @brief Run check for script commands that need the cellular radio below full functionality.
+ *
+ * The inverse of modem_cellular_run_check_rf_full(), e.g. for a periodic script that only
+ * checks the modem responds while it is not registering. With the legacy driver the command
+ * never runs.
+ *
+ * @param user_data User data the driver runs its scripts with.
+ *
+ * @retval true Below @ref CELLULAR_RF_LEVEL_FULL, the command is run.
+ * @retval false At @ref CELLULAR_RF_LEVEL_FULL, the command is skipped.
+ */
+bool modem_cellular_run_check_rf_not_full(void *user_data);
+
+/**
+ * @brief Run check for script commands that need the cellular receiver on.
+ *
+ * As modem_cellular_run_check_rf_full(), for @ref CELLULAR_RF_LEVEL_RX_ONLY and
+ * @ref CELLULAR_RF_LEVEL_FULL, e.g. for a cell scan. With the legacy driver the command always
+ * runs.
+ *
+ * @param user_data User data the driver runs its scripts with.
+ *
+ * @retval true Receiver on, the command is run.
+ * @retval false Cellular radio off, the command is skipped.
+ */
+bool modem_cellular_run_check_rf_rx(void *user_data);
+
+/**
+ * @brief Run check for script commands that need the cellular radio off.
+ *
+ * As modem_cellular_run_check_rf_full(), for @ref CELLULAR_RF_LEVEL_OFF. With the legacy driver
+ * the command never runs.
+ *
+ * @param user_data User data the driver runs its scripts with.
+ *
+ * @retval true Cellular radio off, the command is run.
+ * @retval false Cellular radio on, the command is skipped.
+ */
+bool modem_cellular_run_check_rf_off(void *user_data);
 
 /**
  * @brief Run check for script commands that need the modem registered.
@@ -520,6 +700,38 @@ bool modem_cellular_run_check_registered(void *user_data);
 		(.set_baudrate = NULL))
 
 /**
+ * @brief Define the standard RF level scripts of 3GPP TS 27.007
+ *
+ * Defines a script that switches the cellular radio off with AT+CFUN=4, leaving the SIM powered,
+ * and one that switches it to full functionality with AT+CFUN=1. Point the @c rf_level member of
+ * @ref modem_cellular_config_scripts at them with @ref MODEM_CELLULAR_COMMON_RF_LEVEL_SCRIPTS.
+ * Requires the matches defined by @ref MODEM_CELLULAR_COMMON_CHAT_MATCHES.
+ *
+ * @param timeout_s Timeout of each script, in seconds.
+ */
+#define MODEM_CELLULAR_COMMON_RF_LEVEL_CHAT_SCRIPTS(timeout_s)                                     \
+	MODEM_CHAT_SCRIPT_CMDS_DEFINE(modem_cellular_rf_off_cmds,                                  \
+				      MODEM_CHAT_SCRIPT_CMD_RESP("AT+CFUN=4", ok_match));          \
+	MODEM_CHAT_SCRIPT_DEFINE(modem_cellular_rf_off_script, modem_cellular_rf_off_cmds,         \
+				 abort_matches, modem_cellular_chat_callback_handler, timeout_s);  \
+	MODEM_CHAT_SCRIPT_CMDS_DEFINE(modem_cellular_rf_full_cmds,                                 \
+				      MODEM_CHAT_SCRIPT_CMD_RESP("AT+CFUN=1", ok_match));          \
+	MODEM_CHAT_SCRIPT_DEFINE(modem_cellular_rf_full_script, modem_cellular_rf_full_cmds,       \
+				 abort_matches, modem_cellular_chat_callback_handler, timeout_s)
+
+/**
+ * @brief Helper macro for populating the RF level member of @ref modem_cellular_config_scripts
+ *
+ * Points it at the scripts defined by @ref MODEM_CELLULAR_COMMON_RF_LEVEL_CHAT_SCRIPTS, without
+ * a script for @ref CELLULAR_RF_LEVEL_RX_ONLY.
+ */
+#define MODEM_CELLULAR_COMMON_RF_LEVEL_SCRIPTS                                                     \
+	.rf_level = {                                                                              \
+		[CELLULAR_RF_LEVEL_OFF] = &modem_cellular_rf_off_script,                           \
+		[CELLULAR_RF_LEVEL_FULL] = &modem_cellular_rf_full_script,                         \
+	}
+
+/**
  * @brief Define common chat matches used by cellular modem scripts.
  *
  * Invoke this macro once at file scope. It defines matches for successful commands, common command
@@ -579,6 +791,22 @@ bool modem_cellular_run_check_registered(void *user_data);
 	MODEM_CHAT_MATCH("+CGEV: ", ",", modem_cellular_chat_on_cgev),				   \
 	MODEM_CHAT_MATCH("APP RDY", "", modem_cellular_chat_on_modem_ready),			   \
 	MODEM_CHAT_MATCH("Ready", "", modem_cellular_chat_on_modem_ready)
+
+/**
+ * @brief Define the PPP network interface of a cellular modem instance.
+ *
+ * Defines the @c modem_ppp object used by @ref MODEM_CELLULAR_DEFINE_INSTANCE. Invoke it before
+ * @ref MODEM_CELLULAR_DEFINE_INSTANCE. With @kconfig{CONFIG_MODEM_CELLULAR_SPLIT} it defines
+ * nothing: the PPP device and its network interface are defined from a
+ * @c zephyr,cellular-modem-ppp child node of the modem instead, which sets their sizes.
+ *
+ * @param inst Devicetree instance number.
+ * @param _init_iface Hook for the PPP L2 network interface init function, or NULL.
+ * @param _mtu Max size of net_pkt data sent and received on the PPP L2 network interface.
+ * @param _buf_size Size of the partial PPP frame transmit and receive buffers.
+ */
+#define MODEM_CELLULAR_PPP_DEFINE(inst, _init_iface, _mtu, _buf_size)                              \
+	Z_MODEM_CELLULAR_PPP_DEFINE(inst, _init_iface, _mtu, _buf_size)
 
 /**
  * @brief Define a cellular modem device instance.
