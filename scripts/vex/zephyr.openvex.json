@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Embeint/zephyr/scripts/vex/zephyr.openvex.json",
   "author": "Embeint Holdings Pty Ltd",
-  "timestamp": "2026-12-25T00:55:55Z",
-  "version": 4,
+  "timestamp": "2027-01-01T01:34:26Z",
+  "version": 5,
   "statements": [
     {
       "vulnerability": {
@@ -337,6 +337,38 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The EAPOL authenticator state machine is only freed while in use on an AP MLD, where the links share one EAPOL authenticator (CONFIG_IEEE80211BE). The Zephyr hostap integration does not build IEEE 802.11be support, so each BSS has its own EAPOL authenticator and authorizing a station cannot disassociate that same station."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-162448"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The authentication bypass requires the hostapd AP-mode FT-SAE PTK derivation from an XXKey (src/ap/wpa_auth.c and src/ap/wpa_auth_ft.c, CONFIG_IEEE80211R_AP), which the Zephyr hostap integration does not build. The Zephyr CONFIG_IEEE80211R option only enables FT for the station. Without FT, a cleared SAE PMK has zero length and the PTK derivation is rejected."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-162676"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable code is the hostapd AP-mode FT (IEEE 802.11r) RIC Response handling in send_assoc_resp() (src/ap/ieee802_11.c, CONFIG_IEEE80211R_AP), which the Zephyr hostap integration does not build. The Zephyr CONFIG_IEEE80211R option only enables FT for the station."
     }
   ]
 }
