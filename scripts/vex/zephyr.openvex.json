@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/Embeint/zephyr/scripts/vex/zephyr.openvex.json",
   "author": "Embeint Holdings Pty Ltd",
-  "timestamp": "2027-01-01T01:34:26Z",
-  "version": 5,
+  "timestamp": "2027-01-02T02:59:02Z",
+  "version": 6,
   "statements": [
     {
       "vulnerability": {
@@ -369,6 +369,54 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The vulnerable code is the hostapd AP-mode FT (IEEE 802.11r) RIC Response handling in send_assoc_resp() (src/ap/ieee802_11.c, CONFIG_IEEE80211R_AP), which the Zephyr hostap integration does not build. The Zephyr CONFIG_IEEE80211R option only enables FT for the station."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-163947"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable code is the FILS handling of RADIUS Access-Accept messages in ieee802_1x_receive_auth() (src/ap/ieee802_1x.c), which is only built with RADIUS support and CONFIG_FILS. The Zephyr hostap integration builds hostapd with CONFIG_NO_RADIUS and never defines CONFIG_FILS or CONFIG_ERP."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-163948"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable code is the PASN FILS ERP handling in ieee802_1x_receive_auth() (src/ap/ieee802_1x.c) and src/ap/ieee802_11.c, which is only built with CONFIG_PASN, CONFIG_FILS and RADIUS support. The Zephyr hostap integration never defines CONFIG_PASN or CONFIG_FILS and builds hostapd with CONFIG_NO_RADIUS."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-163949"
+      },
+      "products": [
+        {
+          "@id": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*",
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:w1.fi:hostapd:2.11:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable code is pasn_fils_auth_resp() (src/ap/ieee802_11.c), which is only built with CONFIG_PASN and CONFIG_FILS. The Zephyr hostap integration never defines either option, and builds hostapd with CONFIG_NO_RADIUS."
     }
   ]
 }
